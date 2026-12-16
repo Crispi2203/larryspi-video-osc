@@ -1,4 +1,5 @@
 // Utilidades comunes de LarrysPiVideoOSC
+import { t, locale } from './i18n.js';
 
 export const $ = (sel, root = document) => root.querySelector(sel);
 export const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
@@ -86,7 +87,7 @@ export function fmtBytes(n) {
 
 export function fmtDate(ms) {
   const d = new Date(ms);
-  return d.toLocaleString('es-ES', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
+  return d.toLocaleString(locale(), { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
 }
 
 export function fmtClock(ms) {
@@ -132,7 +133,7 @@ function fmtValue(a) {
   if (a.t === 's' || a.t === 'c') return JSON.stringify(String(a.v));
   if (a.t === 'f' || a.t === 'd') return Number(a.v).toString();
   if (a.t === 'b') return `<blob ${Math.round((String(a.v).length * 3) / 4)}B>`;
-  if (a.t === 't') return a.v && a.v.ms ? new Date(a.v.ms).toISOString() : 'inmediato';
+  if (a.t === 't') return a.v && a.v.ms ? new Date(a.v.ms).toISOString() : t('osc.immediate');
   if (a.v === null) return 'nil';
   if (Array.isArray(a.v)) return `[${a.v.join(' ')}]`;
   return String(a.v);
@@ -201,14 +202,14 @@ export function toast(message, type = 'info', ms = 3800, action = null) {
     toastBox = el('div', { class: 'toasts', role: 'status', 'aria-live': 'polite' });
     document.body.append(toastBox);
   }
-  const t = el('div', { class: `toast toast-${type}` }, el('span', {}, message),
-    action ? el('button', { class: 'btn', type: 'button', onclick: () => { action.fn(); t.remove(); } }, action.label) : null);
-  toastBox.append(t);
-  setTimeout(() => { t.classList.add('out'); setTimeout(() => t.remove(), 300); }, ms);
+  const box = el('div', { class: `toast toast-${type}` }, el('span', {}, message),
+    action ? el('button', { class: 'btn btn-sm', type: 'button', onclick: () => { action.fn(); box.remove(); } }, action.label) : null);
+  toastBox.append(box);
+  setTimeout(() => { box.classList.add('out'); setTimeout(() => box.remove(), 300); }, ms);
 }
 
 /* ---------- Diálogos ---------- */
-export function confirmDialog(message, { ok = 'Aceptar', cancel = 'Cancelar', danger = false } = {}) {
+export function confirmDialog(message, { ok = t('btn.ok'), cancel = t('btn.cancel'), danger = false } = {}) {
   return new Promise((resolve) => {
     const dlg = el('dialog', { class: 'dialog' },
       el('form', { method: 'dialog' },
@@ -222,14 +223,14 @@ export function confirmDialog(message, { ok = 'Aceptar', cancel = 'Cancelar', da
   });
 }
 
-export function promptDialog(message, value = '', { ok = 'Guardar' } = {}) {
+export function promptDialog(message, value = '', { ok = t('btn.save') } = {}) {
   return new Promise((resolve) => {
     const input = el('input', { type: 'text', value, class: 'input' });
     const dlg = el('dialog', { class: 'dialog' },
       el('form', { method: 'dialog' },
         el('label', { class: 'field' }, el('span', {}, message), input),
         el('div', { class: 'dialog-actions' },
-          el('button', { value: 'cancel', class: 'btn' }, 'Cancelar'),
+          el('button', { value: 'cancel', class: 'btn' }, t('btn.cancel')),
           el('button', { value: 'ok', class: 'btn btn-primary' }, ok))));
     document.body.append(dlg);
     dlg.addEventListener('close', () => { resolve(dlg.returnValue === 'ok' ? input.value : null); dlg.remove(); });

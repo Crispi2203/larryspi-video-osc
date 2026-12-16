@@ -1,30 +1,27 @@
 // Ajustes persistentes (localStorage) con notificación de cambios
 import { uid, contrastText } from './util.js';
+import { t } from './i18n.js';
 
 const KEY = 'larryspi-videoosc-settings-v1';
 
-export const POSITIONS = {
-  'top-left': 'Arriba izquierda',
-  'top-center': 'Arriba centro',
-  'top-right': 'Arriba derecha',
-  'middle-left': 'Centro izquierda',
-  'middle-right': 'Centro derecha',
-  'bottom-left': 'Abajo izquierda',
-  'bottom-center': 'Abajo centro',
-  'bottom-right': 'Abajo derecha',
-};
+const POSITION_KEYS = ['top-left', 'top-center', 'top-right', 'middle-left', 'middle-right', 'bottom-left', 'bottom-center', 'bottom-right'];
+
+/** { 'top-left': 'A dalt a l'esquerra', ... } en l'idioma actual */
+export function positions() {
+  return Object.fromEntries(POSITION_KEYS.map((k) => [k, t(`pos.${k}`)]));
+}
 
 export const SOURCE_PRESETS = {
   ma3: { name: 'MA3', color: '#FFC233', port: 8000, position: 'top-left', format: 'args' },
   qlab: { name: 'QLab', color: '#5CC8FF', port: 8001, position: 'top-right', format: 'full' },
   eos: { name: 'Eos', color: '#B48CFF', port: 8002, position: 'middle-left', format: 'full' },
   resolume: { name: 'Resolume', color: '#FF7AB6', port: 8003, position: 'middle-right', format: 'full' },
-  any: { name: 'Otros', color: '#8F9BB0', port: '', position: 'bottom-left', format: 'full' },
+  any: { name: '', color: '#8F9BB0', port: '', position: 'bottom-left', format: 'full' },
 };
 
 /** Fuente fija para las marcas manuales (botón Marca); no participa en la asignación de OSC. */
 export const MANUAL_SOURCE = {
-  id: 'manual', name: 'Marca', color: '#EDE6D6', textColor: '#14110A', enabled: true, port: '', ipFilter: '', prefix: '',
+  id: 'manual', name: 'Marca', color: '#F2F2F2', textColor: '#111111', enabled: true, port: '', ipFilter: '', prefix: '',
   position: 'top-center', format: 'args', size: 1, opacity: 0.9, duration: 3, maxLines: 1, showTime: false, offsetMs: 0, builtin: true,
 };
 
@@ -42,7 +39,7 @@ export function newSource(preset = 'any', overrides = {}) {
   const p = SOURCE_PRESETS[preset] || SOURCE_PRESETS.any;
   return {
     id: uid(),
-    name: p.name,
+    name: p.name || t('src.other'),
     color: p.color,
     textColor: contrastText(p.color),
     enabled: true,
@@ -64,7 +61,7 @@ export function newSource(preset = 'any', overrides = {}) {
 export function defaults() {
   return {
     version: 1,
-    project: { name: 'Mi show' },
+    project: { name: t('default.project') },
     camera: { mode: 'environment', deviceId: '', mirrorFront: true },
     audio: {
       mode: 'default', deviceId: '', mixDeviceId: '', mixGain: 1,

@@ -1,6 +1,14 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-  <rect width="512" height="512" rx="112" fill="#0F1622"/>
-  <circle cx="200" cy="256" r="96" fill="#FF3B30"/>
-  <path d="M328 172a124 124 0 0 1 0 168" fill="none" stroke="#EDE6D6" stroke-width="30" stroke-linecap="round"/>
-  <path d="M382 122a196 196 0 0 1 0 268" fill="none" stroke="#FFC233" stroke-width="30" stroke-linecap="round"/>
+  <defs>
+    <clipPath id="r"><rect width="512" height="512" rx="112"/></clipPath>
+    <pattern id="hz" width="48" height="48" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+      <rect width="24" height="48" fill="#FFC400"/>
+    </pattern>
+  </defs>
+  <g clip-path="url(#r)">
+    <rect width="512" height="512" fill="#111111"/>
+    <rect y="420" width="512" height="92" fill="url(#hz)"/>
+    <circle cx="256" cy="214" r="138" fill="none" stroke="#FFC400" stroke-width="28"/>
+    <circle cx="256" cy="214" r="88" fill="#FF3B30"/>
+  </g>
 </svg>

@@ -1,13 +1,21 @@
 // Cliente del puente OSC (WebSocket), sincronía de reloj, asignación a fuentes y modo demostración
 import { nowMs, isPrivateHost } from './util.js';
 import { store } from './store.js';
+import { t, getLang } from './i18n.js';
+
+/** Missatge traduïble: 'clau', {key, params} o {raw: 'text'} */
+export function msgText(m) {
+  if (!m) return '';
+  if (typeof m === 'string') return t(m);
+  return m.raw !== undefined ? m.raw : t(m.key, m.params);
+}
 
 export class OscClient extends EventTarget {
   constructor() {
     super();
     this.ws = null;
     this.status = 'off'; // off | connecting | on | error
-    this.statusText = '';
+    this.statusMsg = null;
     this.info = null;
     this.ports = [];
     this.url = null;
@@ -17,7 +25,7 @@ export class OscClient extends EventTarget {
     this.offset = 0;
     this.rtt = null;
     this.samples = [];
-    this.lastError = '';
+    this.lastError = null;
     this.demoTimers = [];
   }
 
@@ -25,10 +33,13 @@ export class OscClient extends EventTarget {
     this.dispatchEvent(new CustomEvent(type, { detail }));
   }
 
-  setStatus(status, text = '') {
+  /** Text de l'estat en l'idioma actual */
+  get statusText() { return msgText(this.statusMsg); }
+
+  setStatus(status, msg = null) {
     this.status = status;
-    this.statusText = text;
-    this.emit('status', { status, text });
+    this.statusMsg = msg;
+    this.emit('status', { status });
   }
 
   /** ¿La app la está sirviendo el propio puente? (modo sin internet) */
@@ -82,7 +93,7 @@ export class OscClient extends EventTarget {
     const { host } = this.hostParts();
     if (!host) return null;
     const h = host.includes(':') && !host.startsWith('[') ? `[${host}]` : host;
-    return `https://${h}:${s.httpsPort}/__bridge/cert-ok`;
+    return `https://${h}:${s.httpsPort}/__bridge/cert-ok?lang=${getLang()}`;
   }
 
   caUrl() {
@@ -98,16 +109,16 @@ export class OscClient extends EventTarget {
     if (this.ws) return true;
     const urls = this.candidates();
     if (!urls.length) {
-      this.setStatus('off', 'Escribe la IP del ordenador donde corre el puente');
+      this.setStatus('off', 'osc.err.noHost');
       return false;
     }
-    this.setStatus('connecting', 'Conectando…');
+    this.setStatus('connecting', 'link.connecting');
     for (const url of urls) {
       if (this.manualClose) return false;
       const slow = url.startsWith('ws:') && location.protocol === 'https:';
       if (await this.tryUrl(url, slow ? 15000 : 7000)) return true;
     }
-    this.setStatus('error', this.lastError || 'No se pudo conectar con el puente');
+    this.setStatus('error', this.lastError || 'osc.err.generic');
     this.scheduleReconnect();
     return false;
   }
@@ -119,8 +130,8 @@ export class OscClient extends EventTarget {
         ws = new WebSocket(url);
       } catch (e) {
         this.lastError = e && e.name === 'SecurityError'
-          ? 'Este navegador bloquea ws:// desde una página https: usa wss (acepta el certificado)'
-          : String(e && e.message || e);
+          ? { key: 'osc.err.blocked' }
+          : { raw: String(e && e.message || e) };
         resolve(false);
         return;
       }
@@ -132,15 +143,15 @@ export class OscClient extends EventTarget {
         if (err) this.lastError = err;
         resolve(ok);
       };
-      const timer = setTimeout(() => { try { ws.close(); } catch { /* nada */ } finish(false, 'El puente no responde (¿IP y puerto correctos? ¿misma red?)'); }, timeout);
+      const timer = setTimeout(() => { try { ws.close(); } catch { /* nada */ } finish(false, { key: 'osc.err.timeout' }); }, timeout);
       ws.onopen = () => {
         if (done) { ws.close(); return; }
         finish(true);
         this.attach(ws, url);
       };
       ws.onerror = () => finish(false, url.startsWith('wss')
-        ? 'No se pudo abrir wss: abre «Aceptar certificado» y vuelve a conectar'
-        : 'No hay respuesta del puente en ' + url.replace('/osc', ''));
+        ? { key: 'osc.err.wss' }
+        : { key: 'osc.err.noReply', params: { url: url.replace('/osc', '') } });
       ws.onclose = () => finish(false);
     });
   }
@@ -154,16 +165,16 @@ export class OscClient extends EventTarget {
     ws.onclose = () => {
       this.ws = null;
       this.stopPing();
-      if (this.manualClose) this.setStatus('off', 'Desconectado');
+      if (this.manualClose) this.setStatus('off', 'osc.st.disconnected');
       else {
-        this.setStatus('error', 'Conexión perdida. Reintentando…');
+        this.setStatus('error', 'osc.err.lost');
         this.scheduleReconnect();
       }
     };
-    this.send({ type: 'hello', client: 'LarrysPiVideoOSC', version: '1.0.0' });
+    this.send({ type: 'hello', client: 'LarrysPiVideoOSC', version: '1.2.0' });
     this.sendPorts();
     this.startPing();
-    this.setStatus('on', 'Conectado');
+    this.setStatus('on', 'osc.st.connected');
     store.set('osc.lastOk', true, { silent: true });
   }
 
@@ -180,7 +191,7 @@ export class OscClient extends EventTarget {
     this.stopPing();
     if (this.ws) { try { this.ws.close(1000); } catch { /* nada */ } }
     this.ws = null;
-    this.setStatus('off', 'Desconectado');
+    this.setStatus('off', 'osc.st.disconnected');
   }
 
   send(obj) {
@@ -195,7 +206,7 @@ export class OscClient extends EventTarget {
   }
 
   selftest(port) {
-    this.send({ type: 'selftest', port: Number(port), address: '/larryspi/test', args: ['Prueba desde la app', port] });
+    this.send({ type: 'selftest', port: Number(port), address: '/larryspi/test', args: [t('test.fromApp'), port] });
   }
 
   /* ---- Sincronía de reloj tipo NTP: se queda con la muestra de menor ida y vuelta ---- */

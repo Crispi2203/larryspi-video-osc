@@ -1,5 +1,6 @@
 // Cámara (frontal, trasera, externa) y audio (interno, externo, mezcla) con medidor de nivel
 import { store } from './store.js';
+import { t } from './i18n.js';
 
 const RES = { '480': [854, 480], '720': [1280, 720], '1080': [1920, 1080], '1440': [2560, 1440], '2160': [3840, 2160] };
 
@@ -112,7 +113,7 @@ export class Media extends EventTarget {
         mixSrc.connect(this.mixGainNode).connect(mixBus);
         this.nodes.push(mixSrc, this.mixGainNode);
       } catch (err) {
-        this.emit('warning', { message: 'No se pudo abrir la segunda entrada de audio: ' + err.message });
+        this.emit('warning', { message: t('toast.mixFail', { msg: err.message }) });
       }
     }
 
@@ -215,11 +216,12 @@ export class Media extends EventTarget {
 export function mediaErrorText(err) {
   if (!err) return '';
   switch (err.name) {
-    case 'NotAllowedError': return 'Permiso de cámara o micrófono denegado. Actívalo en los ajustes del navegador para este sitio.';
-    case 'NotFoundError': return 'No se encuentra ninguna cámara o micrófono.';
-    case 'NotReadableError': return 'La cámara o el micrófono están en uso por otra aplicación.';
-    case 'OverconstrainedError': return 'La cámara no admite la calidad pedida. Prueba una resolución menor en Calidad.';
-    case 'SecurityError': return 'El navegador bloquea la cámara: la página debe abrirse por https (o localhost).';
+    case 'NotAllowedError':
+    case 'NotFoundError':
+    case 'NotReadableError':
+    case 'OverconstrainedError':
+    case 'SecurityError':
+      return t(`media.${err.name}`);
     default: return err.message || String(err);
   }
 }

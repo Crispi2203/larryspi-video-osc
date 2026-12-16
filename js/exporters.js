@@ -1,5 +1,6 @@
 // Exportación del registro OSC: JSON (proyecto), CSV, SRT, WebVTT y ASS (marcas con color para FFmpeg)
 import { fmtTC, formatArgs, eventText, safeFileName } from './util.js';
+import { t } from './i18n.js';
 
 const srtTime = (s) => {
   const ms = Math.max(0, Math.round(s * 1000));
@@ -40,12 +41,12 @@ export function toProjectJSON(take, sources) {
 export function toCSV(take, sources) {
   const map = sourceMap(sources);
   const q = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
-  const rows = [['n', 'tiempo_s', 'timecode', 'fuente', 'direccion', 'argumentos', 'emisor', 'puerto', 'recibido', 'editado', 'nota']];
+  const rows = [t('csv.header').split(';')];
   take.events.slice().sort((a, b) => a.t - b.t).forEach((e, i) => {
     rows.push([
-      i + 1, e.t.toFixed(3), fmtTC(e.t, take.fps || 30), (map.get(e.sourceId) || {}).name || 'Sin asignar',
+      i + 1, e.t.toFixed(3), fmtTC(e.t, take.fps || 30), (map.get(e.sourceId) || {}).name || t('rev.unassigned'),
       e.address, formatArgs(e.args), e.from || '', e.port || '',
-      e.wall ? new Date(e.wall).toISOString() : '', e.edited ? 'sí' : '', e.note || '',
+      e.wall ? new Date(e.wall).toISOString() : '', e.edited ? t('csv.yes') : '', e.note || '',
     ]);
   });
   return '﻿' + rows.map((r) => r.map(q).join(';')).join('\r\n');
@@ -133,7 +134,7 @@ export function toASS(take, sources, { exclude = new Set(), width, height, overl
     }
   }
   return `[Script Info]
-; LarrysPiVideoOSC: marcas OSC para quemar con FFmpeg
+${t('ass.comment')}
 ScriptType: v4.00+
 PlayResX: ${W}
 PlayResY: ${H}
@@ -155,5 +156,5 @@ export function ffmpegCommand(videoName, assName, outName, { crf = 20, audioKbps
 }
 
 export function baseName(take) {
-  return safeFileName(take.name || take.project || 'toma');
+  return safeFileName(take.name || take.project || 'video');
 }

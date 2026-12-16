@@ -3,15 +3,17 @@ import { drawOverlay, OverlayModel } from './overlay.js';
 import { pickMime } from './recorder.js';
 import { ensureFiniteDuration } from './webm-fix.js';
 import { fixWebmDuration } from './webm-fix.js';
+import { t } from './i18n.js';
 
 const OUT = { '2160': 2160, '1440': 1440, '1080': 1080, '720': 720, '480': 480, '360': 360 };
 
+// El text de cada preajust és a i18n.js (r.p.<clau>)
 export const RENDER_PRESETS = {
-  alta: { label: 'Alta (1080p, 10 Mbps)', resolution: '1080', videoBitrate: 10, audioBitrate: 192 },
-  media: { label: 'Media (720p, 5 Mbps)', resolution: '720', videoBitrate: 5, audioBitrate: 160 },
-  web: { label: 'Web / redes (720p, 3 Mbps)', resolution: '720', videoBitrate: 3, audioBitrate: 128 },
-  ligera: { label: 'Ligera para WhatsApp (480p, 1,2 Mbps)', resolution: '480', videoBitrate: 1.2, audioBitrate: 96 },
-  original: { label: 'Igual que la grabación (máxima calidad)', resolution: 'source', videoBitrate: 16, audioBitrate: 256 },
+  alta: { resolution: '1080', videoBitrate: 10, audioBitrate: 192 },
+  media: { resolution: '720', videoBitrate: 5, audioBitrate: 160 },
+  web: { resolution: '720', videoBitrate: 3, audioBitrate: 128 },
+  ligera: { resolution: '480', videoBitrate: 1.2, audioBitrate: 96 },
+  original: { resolution: 'source', videoBitrate: 16, audioBitrate: 256 },
 };
 
 /** Tamaño de salida manteniendo la proporción; el lado corto = resolución elegida. Siempre par. */
@@ -57,7 +59,7 @@ export async function renderVideo(opts) {
   try {
     await new Promise((resolve, reject) => {
       video.addEventListener('loadedmetadata', resolve, { once: true });
-      video.addEventListener('error', () => reject(new Error('No se puede leer el vídeo de la toma en este navegador')), { once: true });
+      video.addEventListener('error', () => reject(new Error(t('r.cantRead'))), { once: true });
     });
     await ensureFiniteDuration(video);
     video.currentTime = 0;

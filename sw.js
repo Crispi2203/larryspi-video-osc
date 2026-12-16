@@ -2,7 +2,7 @@
 // Al subir una versión nueva basta con subir los archivos: la app los actualiza sola la
 // siguiente vez que haya internet. Si añades o quitas archivos, cambia VERSION y la lista FILES.
 
-const VERSION = '1.1.0';
+const VERSION = '1.2.0';
 const CACHE = `larryspi-videoosc-${VERSION}`;
 const FILES = [
   './',
@@ -10,6 +10,7 @@ const FILES = [
   './manifest.webmanifest',
   './css/app.css',
   './js/main.js',
+  './js/i18n.js',
   './js/util.js',
   './js/store.js',
   './js/osc.js',
@@ -24,6 +25,7 @@ const FILES = [
   './icons/icon.svg',
   './icons/icon-192.png',
   './icons/icon-512.png',
+  './icons/logo.png',
 ];
 
 self.addEventListener('install', (event) => {

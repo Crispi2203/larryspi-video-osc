@@ -4,7 +4,7 @@ import { fmtTC, fmtClock, eventText, hexToRgba, clamp } from './util.js';
 const LABEL_FONT = '"DIN Alternate","Bahnschrift","Roboto Condensed","Arial Narrow",system-ui,sans-serif';
 const MONO_FONT = 'ui-monospace,"SF Mono",Menlo,Consolas,"Roboto Mono","Liberation Mono",monospace';
 const INK = '#F4EFE4';
-const PANEL = '8,12,20';
+const PANEL = '12,12,12';
 
 /** Índice de órdenes por fuente, ordenadas por tiempo (`at`, en segundos). */
 export class OverlayModel {

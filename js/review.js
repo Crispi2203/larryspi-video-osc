@@ -9,6 +9,9 @@ import { loadTakeBlob, wallClockAt } from './recorder.js';
 import { OverlayModel, drawOverlay } from './overlay.js';
 import { ensureFiniteDuration } from './webm-fix.js';
 import * as X from './exporters.js';
+import { t as tr, tn } from './i18n.js';
+
+const NONE_COLOR = '#6A6A6A';
 
 const ROW_H = 60;
 const EDIT_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/></svg>';
@@ -106,7 +109,7 @@ export class Review extends EventTarget {
     for (const t of this.takes) {
       if (t.status === 'recording' && t.id !== this.activeTakeId) {
         t.status = 'recovered';
-        t.name = `${t.name} (recuperada)`;
+        t.name = `${t.name}${tr('take.recovered')}`;
         (t.events || []).sort((a, b) => a.t - b.t);
         await storage.saveTake(t);
       }
@@ -114,15 +117,40 @@ export class Review extends EventTarget {
     const usable = this.takes.filter((t) => t.id !== this.activeTakeId);
     $('#reviewEmpty').hidden = usable.length > 0;
     $('#review').hidden = usable.length === 0;
-    const sel = $('#takeSelect');
-    sel.replaceChildren(...usable.map((t) => el('option', { value: t.id },
-      `${t.name} (${fmtTime(t.duration || 0, 0)}, ${fmtDate(t.createdAt)})`)));
+    this.usable = usable;
+    this.renderTakeOptions();
     this.emit('takes', usable);
     if (!usable.length) { this.take = null; return; }
     const id = selectId && usable.some((t) => t.id === selectId) ? selectId
       : this.take && usable.some((t) => t.id === this.take.id) ? this.take.id : usable[0].id;
-    sel.value = id;
+    $('#takeSelect').value = id;
     if (!this.take || this.take.id !== id || selectId) await this.loadTake(id);
+  }
+
+  renderTakeOptions() {
+    const sel = $('#takeSelect');
+    const keep = sel.value;
+    sel.replaceChildren(...(this.usable || []).map((t) => el('option', { value: t.id },
+      `${t.name} (${fmtTime(t.duration || 0, 0)}, ${fmtDate(t.createdAt)})`)));
+    if (keep) sel.value = keep;
+  }
+
+  /** Torna a escriure els textos després de canviar d'idioma */
+  relocalize() {
+    this.renderTakeOptions();
+    if (!this.take) return;
+    this.renderVersions();
+    this.renderMeta();
+    this.renderFilterTabs();
+    this.applyFilter();
+    if (this.editing) {
+      const ev = this.editing;
+      $('#editFlag').textContent = this.editIsNew ? tr('edit.new') : ev.edited ? tr('edit.edited') : '';
+      const none = $('#editSource option[value=""]');
+      if (none) none.textContent = tr('edit.unassigned');
+      this.renderOriginal(ev);
+      this.updateEditTc();
+    }
   }
 
   async loadTake(id, version = 'clean') {
@@ -150,9 +178,9 @@ export class Review extends EventTarget {
 
   renderVersions() {
     const t = this.take;
-    const opts = [el('option', { value: 'clean' }, 'Original (marcas editables)')];
-    if (t.hasLive) opts.push(el('option', { value: 'live' }, 'Con marcas en directo'));
-    if (t.hasRender) opts.push(el('option', { value: 'render' }, 'Render final'));
+    const opts = [el('option', { value: 'clean' }, tr('rev.v.clean'))];
+    if (t.hasLive) opts.push(el('option', { value: 'live' }, tr('rev.v.live')));
+    if (t.hasRender) opts.push(el('option', { value: 'render' }, tr('rev.v.render')));
     const sel = $('#versionSelect');
     sel.replaceChildren(...opts);
     sel.value = this.version;
@@ -164,17 +192,17 @@ export class Review extends EventTarget {
     const n = t.events.length;
     const res = t.width && t.height ? `${t.width}×${t.height}` : '';
     $('#takeMeta').replaceChildren(...[
-      ['Duración', fmtTime(t.duration || 0, 1)],
-      ['Imagen', [res, t.fps ? `${Math.round(t.fps)} fps` : ''].filter(Boolean).join(', ')],
-      ['Órdenes', String(n)],
-      ['Tamaño', t.size ? fmtBytes(t.size) : ''],
+      [tr('rev.meta.dur'), fmtTime(t.duration || 0, 1)],
+      [tr('rev.meta.image'), [res, t.fps ? `${Math.round(t.fps)} fps` : ''].filter(Boolean).join(', ')],
+      [tr('rev.meta.orders'), String(n)],
+      [tr('rev.meta.size'), t.size ? fmtBytes(t.size) : ''],
     ].filter(([, v]) => v).map(([k, v]) => el('span', {}, `${k} `, el('b', {}, v))));
   }
 
   async loadVideo() {
     const blob = await loadTakeBlob(this.take, this.version);
     if (!blob) {
-      toast('No se encuentra el vídeo de esta toma en este dispositivo.', 'error');
+      toast(tr('rev.noVideo'), 'error');
       return;
     }
     if (this.url) URL.revokeObjectURL(this.url);
@@ -183,7 +211,7 @@ export class Review extends EventTarget {
     v.src = this.url;
     await new Promise((resolve) => {
       const ok = () => { v.removeEventListener('error', bad); resolve(); };
-      const bad = () => { v.removeEventListener('loadedmetadata', ok); toast('Este navegador no puede reproducir el formato de esta toma. Prueba en Chrome o descarga el vídeo.', 'error', 7000); resolve(); };
+      const bad = () => { v.removeEventListener('loadedmetadata', ok); toast(tr('rev.badFormat'), 'error', 7000); resolve(); };
       v.addEventListener('loadedmetadata', ok, { once: true });
       v.addEventListener('error', bad, { once: true });
     });
@@ -223,13 +251,13 @@ export class Review extends EventTarget {
       if (this.sourceOf(e)) counts.set(e.sourceId, (counts.get(e.sourceId) || 0) + 1);
       else unassigned++;
     }
-    const tabs = [{ id: 'all', label: 'Todas', n: this.take.events.length }];
+    const tabs = [{ id: 'all', label: tr('rev.all'), n: this.take.events.length }];
     for (const s of this.sources) {
       const n = counts.get(s.id) || 0;
       if (s.builtin && !n) continue;
       tabs.push({ id: s.id, label: s.name, n, color: s.color });
     }
-    if (unassigned) tabs.push({ id: 'none', label: 'Sin asignar', n: unassigned, color: '#55627A' });
+    if (unassigned) tabs.push({ id: 'none', label: tr('rev.unassigned'), n: unassigned, color: NONE_COLOR });
     if (!tabs.some((t) => t.id === this.filter)) this.filter = 'all';
     $('#filterTabs').replaceChildren(...tabs.map((t) => el('button', {
       type: 'button', role: 'tab', 'aria-selected': String(t.id === this.filter), dataset: { filter: t.id },
@@ -248,9 +276,7 @@ export class Review extends EventTarget {
       }
       return true;
     });
-    const empty = this.take.events.length
-      ? 'Ninguna orden coincide con el filtro.'
-      : 'Esta toma no tiene órdenes. Usa «Añadir orden» para marcar momentos a mano.';
+    const empty = this.take.events.length ? tr('rev.noMatch') : tr('rev.noEvents');
     this.list.setItems(this.filtered, empty);
     this.updateCurrent(this.video.currentTime || 0, true);
   }
@@ -260,18 +286,18 @@ export class Review extends EventTarget {
     row.className = 'vl-row'
       + (ev.id === this.currentId ? ' is-current' : '')
       + (ev.id === this.selectedId ? ' is-selected' : '');
-    row.style.setProperty('--c', s ? s.color : '#55627A');
-    const flags = [ev.edited ? 'editada' : '', ev.manual ? 'manual' : '', ev.paused ? 'en pausa' : ''].filter(Boolean).join(', ');
+    row.style.setProperty('--c', s ? s.color : NONE_COLOR);
+    const flags = [ev.edited ? tr('rev.flag.edited') : '', ev.manual ? tr('rev.flag.manual') : '', ev.paused ? tr('rev.flag.paused') : ''].filter(Boolean).join(', ');
     const chip = s
       ? `<span class="chip" style="--c:${escapeHtml(s.color)};--tc:${escapeHtml(s.textColor || '#000')}">${escapeHtml(s.name)}</span>`
-      : '<span class="chip chip-none">Sin asignar</span>';
+      : `<span class="chip chip-none">${escapeHtml(tr('rev.unassigned'))}</span>`;
     const args = formatArgs(ev.args);
     row.innerHTML = `
-      <button class="ev-main" type="button" data-id="${ev.id}" title="Ir a ${fmtTime(ev.t)}">
+      <button class="ev-main" type="button" data-id="${ev.id}" title="${escapeHtml(tr('rev.goTo', { t: fmtTime(ev.t) }))}">
         <span class="ev-line1"><span class="ev-time">${fmtTime(ev.t)}</span>${chip}${flags ? `<span class="ev-flag">${flags}</span>` : ''}</span>
         <span class="ev-text">${escapeHtml(ev.address)}${args ? ` <span class="args">${escapeHtml(args)}</span>` : ''}${ev.note ? ` <span class="args">// ${escapeHtml(ev.note)}</span>` : ''}</span>
       </button>
-      <button class="ev-edit" type="button" data-edit="${ev.id}" aria-label="Editar orden de ${fmtTime(ev.t)}">${EDIT_ICON}</button>`;
+      <button class="ev-edit" type="button" data-edit="${ev.id}" aria-label="${escapeHtml(tr('rev.editAria', { t: fmtTime(ev.t) }))}">${EDIT_ICON}</button>`;
   }
 
   findEvent(id) {
@@ -385,7 +411,7 @@ export class Review extends EventTarget {
         const s = this.sourceOf(e);
         const lane = s ? laneOf.get(s.id) : lanes.length;
         const x = Math.round((e.t / dur) * W);
-        g.fillStyle = s ? s.color : '#55627A';
+        g.fillStyle = s ? s.color : NONE_COLOR;
         g.fillRect(x, pad + lane * laneH + 1, Math.max(1, Math.round(dpr * 1.5)), Math.max(2, laneH - 2));
       }
     }
@@ -393,7 +419,7 @@ export class Review extends EventTarget {
     ctx.clearRect(0, 0, W, H);
     ctx.drawImage(this.tlCache, 0, 0);
     const x = Math.round(((this.video.currentTime || 0) / dur) * W);
-    ctx.fillStyle = '#EDE6D6';
+    ctx.fillStyle = '#FFFFFF';
     ctx.fillRect(x - dpr, 0, 2 * dpr, H);
   }
 
@@ -407,19 +433,14 @@ export class Review extends EventTarget {
     const sel = $('#editSource');
     sel.replaceChildren(
       ...this.sources.map((s) => el('option', { value: s.id }, s.name)),
-      el('option', { value: '' }, 'Sin asignar (sin marca)'));
+      el('option', { value: '' }, tr('edit.unassigned')));
     sel.value = ev.sourceId && this.srcMap.has(ev.sourceId) ? ev.sourceId : '';
     $('#editTime').value = fmtTime(ev.t, 3);
     $('#editAddress').value = ev.address || '';
     $('#editArgs').value = formatArgs(ev.args || []);
     $('#editNote').value = ev.note || '';
-    $('#editFlag').textContent = isNew ? 'Nueva' : ev.edited ? 'Editada' : '';
-    const orig = $('#editOriginal');
-    if (ev.original) {
-      orig.hidden = false;
-      const os = this.srcMap.get(ev.original.sourceId);
-      orig.textContent = `Original: ${fmtTime(ev.original.t)}  ${os ? os.name + '  ' : ''}${ev.original.address} ${formatArgs(ev.original.args)}`;
-    } else orig.hidden = true;
+    $('#editFlag').textContent = isNew ? tr('edit.new') : ev.edited ? tr('edit.edited') : '';
+    this.renderOriginal(ev);
     $('#editRestore').hidden = !ev.original;
     $('#editDelete').hidden = isNew;
     $('#editDuplicate').hidden = isNew;
@@ -429,9 +450,18 @@ export class Review extends EventTarget {
     $('#editAddress').focus({ preventScroll: true });
   }
 
+  renderOriginal(ev) {
+    const orig = $('#editOriginal');
+    if (ev.original) {
+      orig.hidden = false;
+      const os = this.srcMap.get(ev.original.sourceId);
+      orig.textContent = tr('edit.original', { text: `${fmtTime(ev.original.t)}  ${os ? os.name + '  ' : ''}${ev.original.address} ${formatArgs(ev.original.args)}` });
+    } else orig.hidden = true;
+  }
+
   updateEditTc() {
     const t = parseTime($('#editTime').value, this.fps);
-    $('#editTc').textContent = Number.isFinite(t) ? `Timecode ${fmtTC(t, this.fps)}  (fotograma ${Math.floor(t * this.fps + 1e-6)})` : 'Formato de tiempo no válido. Usa mm:ss.mmm';
+    $('#editTc').textContent = Number.isFinite(t) ? tr('edit.tc', { tc: fmtTC(t, this.fps), f: Math.floor(t * this.fps + 1e-6) }) : tr('edit.badTime');
   }
 
   nudge(kind) {
@@ -455,9 +485,9 @@ export class Review extends EventTarget {
     const ev = this.editing;
     if (!ev) return;
     const t = parseTime($('#editTime').value, this.fps);
-    if (!Number.isFinite(t) || t < 0) { toast('Revisa el momento: usa el formato mm:ss.mmm', 'error'); return; }
+    if (!Number.isFinite(t) || t < 0) { toast(tr('edit.checkTime'), 'error'); return; }
     const address = $('#editAddress').value.trim() || '/';
-    if (!address.startsWith('/')) { toast('La dirección OSC debe empezar por /', 'error'); return; }
+    if (!address.startsWith('/')) { toast(tr('edit.badAddress'), 'error'); return; }
     const next = {
       t: clamp(t, 0, this.duration || t),
       sourceId: $('#editSource').value || null,
@@ -481,7 +511,7 @@ export class Review extends EventTarget {
     this.seekTo(ev.t);
     const idx = this.filtered.indexOf(ev);
     if (idx >= 0) this.list.scrollToIndex(idx);
-    toast(this.editIsNew ? 'Orden añadida' : changed ? 'Orden actualizada' : 'Sin cambios', 'ok', 2200);
+    toast(tr(this.editIsNew ? 'edit.added' : changed ? 'edit.updated' : 'edit.noChanges'), 'ok', 2200);
   }
 
   deleteEditing() {
@@ -493,8 +523,8 @@ export class Review extends EventTarget {
     this.rebuild();
     this.renderMeta();
     this.persist();
-    toast('Orden eliminada', 'info', 6000, {
-      label: 'Deshacer',
+    toast(tr('edit.deleted'), 'info', 6000, {
+      label: tr('btn.undo'),
       fn: () => { this.take.events.push(ev); this.rebuild(); this.renderMeta(); this.persist(); },
     });
   }
@@ -509,7 +539,7 @@ export class Review extends EventTarget {
     this.rebuild();
     this.persist();
     this.seekTo(ev.t);
-    toast('Orden restaurada a como llegó', 'ok', 2200);
+    toast(tr('edit.restored'), 'ok', 2200);
   }
 
   duplicateEditing() {
@@ -538,7 +568,7 @@ export class Review extends EventTarget {
   async saveNow() {
     if (!this.take) return;
     this.take.updatedAt = Date.now();
-    try { await storage.saveTake(this.take); } catch (err) { toast('No se pudo guardar: ' + err.message, 'error'); }
+    try { await storage.saveTake(this.take); } catch (err) { toast(tr('rev.saveFail', { msg: err.message }), 'error'); }
     this.emit('changed', this.take);
   }
 
@@ -546,7 +576,7 @@ export class Review extends EventTarget {
   async download() {
     const blob = await loadTakeBlob(this.take, this.version);
     if (!blob) return;
-    const suffix = this.version === 'live' ? '_marcas_directo' : this.version === 'render' ? '_final' : '';
+    const suffix = this.version === 'live' ? `_${tr('file.live')}` : this.version === 'render' ? '_final' : '';
     download(blob, `${X.baseName(this.take)}${suffix}.${extForMime(blob.type)}`);
   }
 
@@ -563,11 +593,11 @@ export class Review extends EventTarget {
       ass: () => [X.toASS(t, this.sources, { exclude, width: this.overlay.width, height: this.overlay.height, overlay: ov, timecode: ov.timecode, fps: this.fps }), 'text/plain', 'ass'],
     };
     const [text, type, ext] = map[kind]();
-    download(new Blob([text], { type: `${type};charset=utf-8` }), `${name}_ordenes.${ext}`);
+    download(new Blob([text], { type: `${type};charset=utf-8` }), `${name}_${tr('file.orders')}.${ext}`);
   }
 
   async rename() {
-    const name = await promptDialog('Nombre de la toma', this.take.name);
+    const name = await promptDialog(tr('rev.renamePrompt'), this.take.name);
     if (name === null || !name.trim()) return;
     this.take.name = name.trim();
     await this.saveNow();
@@ -575,14 +605,14 @@ export class Review extends EventTarget {
   }
 
   async remove() {
-    const ok = await confirmDialog(`¿Eliminar «${this.take.name}» de este dispositivo? Se borran el vídeo y sus órdenes. Descárgalos antes si los necesitas.`, { ok: 'Eliminar', danger: true });
+    const ok = await confirmDialog(tr('rev.deleteConfirm', { name: this.take.name }), { ok: tr('btn.delete'), danger: true });
     if (!ok) return;
     await storage.deleteTake(this.take);
     this.take = null;
     this.video.removeAttribute('src');
     this.video.load();
     await this.refresh();
-    toast('Toma eliminada', 'ok');
+    toast(tr('rev.deleted'), 'ok');
   }
 
   async shift(sourceId, ms) {
@@ -598,13 +628,13 @@ export class Review extends EventTarget {
     this.rebuild();
     this.persist();
     this.drawFrame();
-    toast(`${n} órdenes movidas ${ms > 0 ? '+' : ''}${ms} ms`, 'ok');
+    toast(tr('rev.shifted', { n, ms: `${ms > 0 ? '+' : ''}${ms}` }), 'ok');
   }
 
   async importFiles(videoFile, jsonFile) {
     let meta = null;
     if (jsonFile) {
-      try { meta = JSON.parse(await jsonFile.text()); } catch { toast('El archivo .json no es un proyecto válido.', 'error'); return; }
+      try { meta = JSON.parse(await jsonFile.text()); } catch { toast(tr('rev.badJson'), 'error'); return; }
     }
     const mt = (meta && meta.take) || {};
     const take = {
@@ -629,7 +659,7 @@ export class Review extends EventTarget {
     await storage.saveTake(take);
     await storage.putBlob(take.id, 'clean', videoFile);
     await this.refresh(take.id);
-    toast(`Importada «${take.name}» con ${take.events.length} órdenes`, 'ok');
+    toast(tr('rev.imported', { name: take.name, orders: tn('n.orders', take.events.length) }), 'ok');
   }
 
   /* ------------------------------ Eventos de la interfaz ------------------------------ */
@@ -687,7 +717,7 @@ export class Review extends EventTarget {
     $('#btnAddEvent').addEventListener('click', () => this.addEventNow());
     $('#btnShift').addEventListener('click', () => {
       const sel = $('#shiftSource');
-      sel.replaceChildren(el('option', { value: 'all' }, 'Todas las fuentes'), ...this.sources.map((s) => el('option', { value: s.id }, s.name)));
+      sel.replaceChildren(el('option', { value: 'all' }, tr('shift.allSources')), ...this.sources.map((s) => el('option', { value: s.id }, s.name)));
       if (this.filter !== 'all' && this.filter !== 'none') sel.value = this.filter;
       const dlg = $('#shiftDialog');
       dlg.returnValue = '';
@@ -723,7 +753,7 @@ export class Review extends EventTarget {
         const jf = $('#importJson').files[0];
         if (dlg.returnValue === 'ok') {
           if (vf) this.importFiles(vf, jf);
-          else toast('Elige al menos el archivo de vídeo.', 'warn');
+          else toast(tr('rev.pickVideo'), 'warn');
         }
         $('#importVideo').value = '';
         $('#importJson').value = '';

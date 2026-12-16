@@ -1,14 +1,15 @@
-// LarrysPiVideoOSC — arranque y conexión de todas las piezas
+// LarrysPiVideoOSC — arrencada i connexió de totes les peces
+import { t, tn, getLang, setLang, applyI18n, locale } from './i18n.js';
 import {
   $, $$, el, fmtTime, fmtTC, fmtBytes, fmtClock, nowMs, toast, confirmDialog, download, debounce,
-  contrastText, escapeHtml, formatArgs, eventText, extForMime,
+  contrastText, formatArgs, extForMime,
 } from './util.js';
-import { store, POSITIONS, newSource, MANUAL_SOURCE, effectiveSources } from './store.js';
+import { store, positions, newSource, MANUAL_SOURCE, effectiveSources } from './store.js';
 import { OscClient, matchSource, isIgnored, localNetworkPermission } from './osc.js';
 import { Media, mediaErrorText } from './media.js';
 import { OverlayModel, drawOverlay } from './overlay.js';
 import { storage } from './storage.js';
-import { TakeRecorder, supportedMimes, MIME_LABELS, recorderSupported, loadTakeBlob, wallClockAt } from './recorder.js';
+import { TakeRecorder, supportedMimes, mimeLabel, recorderSupported, loadTakeBlob, wallClockAt } from './recorder.js';
 import { Review } from './review.js';
 import { renderVideo, RENDER_PRESETS, outputSize, estimateSize } from './render.js';
 import * as X from './exporters.js';
@@ -26,6 +27,10 @@ let markerN = 0;
 let peak = { db: -Infinity, at: 0 };
 const counts = new Map();
 const bindings = [];
+let lastOscAt = 0;
+let rxTimer = null;
+let stageHint = null; // () => text, per poder-lo traduir de nou
+let renderMsg = { key: 'r.idle' }; // text de l'estat del render
 
 /* =============================== Pestañas =============================== */
 function showTab(name, updateHash = true) {
@@ -48,7 +53,7 @@ function showTab(name, updateHash = true) {
 const FORMATS = {
   pct: (v) => `${Math.round(Number(v) * 100)} %`,
   pctv: (v) => `${Number(v)} %`,
-  mbps: (v) => `${Number(v).toLocaleString('es-ES')} Mbps`,
+  mbps: (v) => `${Number(v).toLocaleString(locale())} Mbps`,
 };
 
 function updateOutputs(path) {
@@ -120,38 +125,39 @@ function sourceCard(s, i) {
   const p = `sources.${i}`;
   return el('div', { class: `source-card${s.enabled ? '' : ' disabled'}`, style: { '--c': s.color }, dataset: { id: s.id, index: i } },
     el('div', { class: 'source-head' },
-      el('span', { class: 'chip', style: { '--c': s.color, '--tc': s.textColor } }, s.name || 'Sin nombre'),
-      el('label', { class: 'check' }, el('input', { type: 'checkbox', 'data-bind': `${p}.enabled` }), 'Activa'),
+      el('span', { class: 'chip', style: { '--c': s.color, '--tc': s.textColor } }, s.name || t('src.noName')),
+      el('label', { class: 'check check-sm' }, el('input', { type: 'checkbox', 'data-bind': `${p}.enabled` }), el('span', {}, t('src.active'))),
       el('span', { class: 'port-badge', dataset: { port: String(s.port || '') } }),
       el('span', { class: 'spacer' }),
-      el('button', { class: 'btn btn-sm', type: 'button', dataset: { act: 'test' } }, 'Probar marca'),
-      el('button', { class: 'btn btn-sm', type: 'button', dataset: { act: 'selftest' }, title: 'El puente se envía una orden a sí mismo por este puerto' }, 'Probar puerto'),
-      el('button', { class: 'btn btn-sm btn-danger-ghost', type: 'button', dataset: { act: 'remove' } }, 'Quitar')),
+      el('button', { class: 'btn btn-sm', type: 'button', dataset: { act: 'test' } }, t('src.test')),
+      el('button', { class: 'btn btn-sm', type: 'button', dataset: { act: 'selftest' }, title: t('src.selftestTitle') }, t('src.selftest')),
+      el('button', { class: 'btn btn-sm btn-danger-ghost', type: 'button', dataset: { act: 'remove' } }, t('src.remove'))),
     el('div', { class: 'source-grid' },
-      field('Etiqueta', el('input', { class: 'input', maxlength: '16', 'data-bind': `${p}.name`, autocomplete: 'off' })),
-      field('Puerto OSC', el('input', { class: 'input', type: 'number', min: '1', max: '65535', placeholder: 'Cualquiera', 'data-bind': `${p}.port`, 'data-type': 'number' })),
-      field('Color de la etiqueta', el('input', { type: 'color', 'data-bind': `${p}.color` })),
-      field('Color del texto', el('input', { type: 'color', 'data-bind': `${p}.textColor` })),
-      field('Posición en el vídeo', selectOf(POSITIONS, `${p}.position`)),
-      field('Texto de la marca', selectOf({ args: 'Solo argumentos', full: 'Dirección y argumentos', address: 'Solo dirección' }, `${p}.format`))),
+      field(t('src.name'), el('input', { class: 'input', maxlength: '16', 'data-bind': `${p}.name`, autocomplete: 'off' })),
+      field(t('src.port'), el('input', { class: 'input', type: 'number', min: '1', max: '65535', placeholder: t('src.anyPort'), 'data-bind': `${p}.port`, 'data-type': 'number' })),
+      field(t('src.color'), el('input', { type: 'color', 'data-bind': `${p}.color` })),
+      field(t('src.textColor'), el('input', { type: 'color', 'data-bind': `${p}.textColor` })),
+      field(t('src.position'), selectOf(positions(), `${p}.position`)),
+      field(t('src.format'), selectOf({ args: t('src.f.args'), full: t('src.f.full'), address: t('src.f.address') }, `${p}.format`))),
     el('details', {},
-      el('summary', {}, 'Más opciones: filtros, duración, tamaño, ajuste de tiempo'),
+      el('summary', {}, t('src.more')),
       el('div', { class: 'source-grid' },
-        field('IP del emisor (opcional)', el('input', { class: 'input input-mono', placeholder: '192.168.1.20', 'data-bind': `${p}.ipFilter`, spellcheck: 'false' })),
-        field('Prefijo de dirección (opcional)', el('input', { class: 'input input-mono', placeholder: '/gma3', 'data-bind': `${p}.prefix`, spellcheck: 'false' })),
-        field('Segundos en pantalla', el('input', { class: 'input', type: 'number', min: '0.5', max: '120', step: '0.5', 'data-bind': `${p}.duration`, 'data-type': 'number' })),
-        field('Órdenes visibles a la vez', el('input', { class: 'input', type: 'number', min: '1', max: '12', 'data-bind': `${p}.maxLines`, 'data-type': 'number' })),
-        rangeField('Tamaño', `${p}.size`, 0.5, 2.5, 0.05, 'pct'),
-        rangeField('Opacidad', `${p}.opacity`, 0.2, 1, 0.05, 'pct'),
-        field('Ajuste de tiempo (ms)', el('input', { class: 'input', type: 'number', step: '10', 'data-bind': `${p}.offsetMs`, 'data-type': 'number' }), 'Negativo si la marca aparece tarde.'),
-        el('label', { class: 'check' }, el('input', { type: 'checkbox', 'data-bind': `${p}.showTime` }), 'Mostrar el tiempo junto a la etiqueta'))));
+        field(t('src.ip'), el('input', { class: 'input input-mono', placeholder: '192.168.1.20', 'data-bind': `${p}.ipFilter`, spellcheck: 'false' })),
+        field(t('src.prefix'), el('input', { class: 'input input-mono', placeholder: '/gma3', 'data-bind': `${p}.prefix`, spellcheck: 'false' })),
+        field(t('src.duration'), el('input', { class: 'input', type: 'number', min: '0.5', max: '120', step: '0.5', 'data-bind': `${p}.duration`, 'data-type': 'number' })),
+        field(t('src.lines'), el('input', { class: 'input', type: 'number', min: '1', max: '12', 'data-bind': `${p}.maxLines`, 'data-type': 'number' })),
+        rangeField(t('src.size'), `${p}.size`, 0.5, 2.5, 0.05, 'pct'),
+        rangeField(t('src.opacity'), `${p}.opacity`, 0.2, 1, 0.05, 'pct'),
+        field(t('src.offset'), el('input', { class: 'input', type: 'number', step: '10', 'data-bind': `${p}.offsetMs`, 'data-type': 'number' }), t('src.offsetHelp')),
+        el('label', { class: 'check wide' }, el('input', { type: 'checkbox', 'data-bind': `${p}.showTime` }), el('span', {}, t('src.showTime'))))));
 }
 
 function renderSources() {
   const box = $('#sourcesEditor');
   const sources = store.get('sources');
+  for (let i = bindings.length - 1; i >= 0; i--) if (box.contains(bindings[i].input)) bindings.splice(i, 1);
   box.replaceChildren(...sources.map((s, i) => sourceCard(s, i)));
-  if (!sources.length) box.append(el('p', { class: 'help' }, 'No hay fuentes. Añade una para que las órdenes tengan marca de agua.'));
+  if (!sources.length) box.append(el('p', { class: 'help' }, t('src.none')));
   bindInputs(box);
   updatePortBadges();
   renderLeds();
@@ -164,7 +170,7 @@ function updateSourceCard(i) {
   card.style.setProperty('--c', s.color);
   card.classList.toggle('disabled', !s.enabled);
   const chip = $('.chip', card);
-  chip.textContent = s.name || 'Sin nombre';
+  chip.textContent = s.name || t('src.noName');
   chip.style.setProperty('--c', s.color);
   chip.style.setProperty('--tc', s.textColor);
   $('.port-badge', card).dataset.port = String(s.port || '');
@@ -175,12 +181,16 @@ function updatePortBadges() {
   $$('#sourcesEditor .port-badge').forEach((b) => {
     const port = Number(b.dataset.port);
     b.className = 'port-badge';
-    if (!port) { b.textContent = 'Todos los puertos'; return; }
-    if (!connected) { b.textContent = `Puerto ${port}`; return; }
+    b.removeAttribute('title');
+    if (!port) { b.textContent = t('port.all'); return; }
+    if (!connected) { b.textContent = t('port.n', { p: port }); return; }
     const st = osc.ports.find((x) => Number(x.port) === port);
-    if (st && st.udp) { b.textContent = `Escuchando ${port}`; b.classList.add('ok'); }
-    else if (st && st.error) { b.textContent = st.error; b.classList.add('err'); }
-    else b.textContent = `Abriendo ${port}…`;
+    if (st && st.udp) { b.textContent = t('port.listening', { p: port }); b.classList.add('ok'); }
+    else if (st && st.error) {
+      b.textContent = t(st.code === 'EADDRINUSE' || /ocupad|in use/i.test(st.error) ? 'port.busy' : 'port.error', { p: port });
+      b.title = st.error;
+      b.classList.add('err');
+    } else b.textContent = t('port.opening', { p: port });
   });
 }
 
@@ -192,7 +202,7 @@ function renderLeds() {
   const box = $('#srcLeds');
   const list = store.get('sources');
   box.replaceChildren(...list.map((s) => el('span', {
-    class: `src-led${s.enabled ? '' : ' off'}`, dataset: { id: s.id }, style: { '--c': s.color }, title: `Órdenes de ${s.name}`,
+    class: `src-led${s.enabled ? '' : ' off'}`, dataset: { id: s.id }, style: { '--c': s.color }, title: t('led.title', { name: s.name }),
   }, el('span', { class: 'led' }), el('span', { class: 'chip', style: { '--c': s.color, '--tc': s.textColor } }, s.name), el('span', { class: 'n' }, String(counts.get(s.id) || 0)))));
 }
 
@@ -211,12 +221,12 @@ function flashLed(src) {
 let feedTotal = 0;
 function addFeed(item, src, ev) {
   const ol = $('#feed');
-  const t = ev ? fmtTime(ev.t, 2) : fmtClock(Date.now());
+  const when = ev ? fmtTime(ev.t, 2) : fmtClock(Date.now());
   const args = formatArgs(item.args);
   const li = el('li', { class: 'fresh' },
-    el('span', { class: 'f-time' }, t),
-    src ? el('span', { class: 'chip', style: { '--c': src.color, '--tc': src.textColor } }, src.name) : el('span', { class: 'chip chip-none' }, 'Sin fuente'),
-    el('span', { class: 'f-text', title: `${item.address} ${args}  (de ${item.from || '?'})` }, item.address, args ? el('span', { class: 'args' }, ` ${args}`) : null));
+    el('span', { class: 'f-time' }, when),
+    src ? el('span', { class: 'chip', style: { '--c': src.color, '--tc': src.textColor } }, src.name) : el('span', { class: 'chip chip-none' }, t('feed.noSource')),
+    el('span', { class: 'f-text', title: `${item.address} ${args}  (${t('feed.from', { from: item.from || '?' })})` }, item.address, args ? el('span', { class: 'args' }, ` ${args}`) : null));
   ol.prepend(li);
   setTimeout(() => li.classList.remove('fresh'), 600);
   while (ol.children.length > 80) ol.lastElementChild.remove();
@@ -236,12 +246,22 @@ function onOsc(m) {
   if (!m.test && recorder.active && (src || store.get('osc.keepUnmatched'))) ev = recorder.addEvent(item);
   addFeed(item, src, ev);
   flashLed(src);
+  noteRx();
+}
+
+/** La píndola de dalt passa a «Rebent OSC» mentre arriben ordres */
+function noteRx() {
+  const was = performance.now() - lastOscAt < 2500;
+  lastOscAt = performance.now();
+  if (!was) updateLinkUi();
+  clearTimeout(rxTimer);
+  rxTimer = setTimeout(updateLinkUi, 2600);
 }
 
 function addMarker() {
   if (!recorder.active) return;
   markerN++;
-  const item = { sourceId: MANUAL_SOURCE.id, address: '/marca', args: [{ t: 's', v: `Marca ${markerN}` }], from: 'manual', port: null, clientMs: nowMs(), manual: true };
+  const item = { sourceId: MANUAL_SOURCE.id, address: '/marca', args: [{ t: 's', v: t('rec.markerArg', { n: markerN }) }], from: 'manual', port: null, clientMs: nowMs(), manual: true };
   liveModel.add(item, item.clientMs / 1000);
   const ev = recorder.addEvent(item);
   addFeed(item, MANUAL_SOURCE, ev);
@@ -252,35 +272,36 @@ function updateLinkUi() {
   const st = osc.status;
   const demo = store.get('osc.demo');
   const pill = $('#linkStatus');
-  pill.dataset.state = demo && st !== 'on' ? 'demo' : st;
-  const host = osc.info && osc.info.hostname;
-  $('#linkStatusText').textContent = st === 'on' ? `Puente ${host || 'conectado'}`
-    : st === 'connecting' ? 'Conectando…'
-      : demo ? 'Modo demostración'
-        : st === 'error' ? 'Puente sin conexión' : 'Puente sin conectar';
-  $('#btnConnect').textContent = st === 'on' || st === 'connecting' || (st === 'error' && !osc.manualClose) ? 'Desconectar' : 'Conectar';
+  const rx = performance.now() - lastOscAt < 2500;
+  const state = st === 'on' ? (rx ? 'rx' : 'on') : demo && st !== 'connecting' ? 'demo' : st;
+  pill.dataset.state = state;
+  const label = t({ rx: 'link.rx', on: 'link.on', connecting: 'link.connecting', demo: 'link.demo', error: 'link.error' }[state] || 'link.off');
+  $('#linkStatusText').textContent = label;
+  pill.setAttribute('aria-label', label);
+  pill.title = label;
+  $('#btnConnect').textContent = t(st === 'on' || st === 'connecting' || (st === 'error' && !osc.manualClose) ? 'osc.disconnect' : 'osc.connect');
 
   const box = $('#bridgeStatus');
   box.dataset.state = st;
   const lines = [];
   if (st === 'on') {
     const i = osc.info || {};
-    lines.push(el('p', {}, el('b', {}, 'Conectado'), ` a ${osc.url.replace('/osc', '')}`, i.version ? ` (puente ${i.version})` : ''));
+    lines.push(el('p', {}, el('b', {}, t('osc.st.connected')), t('osc.st.to', { url: osc.url.replace('/osc', '') }), i.version ? t('osc.st.version', { v: i.version }) : ''));
     const ips = (i.ips || []).map((a) => `${a.address} (${a.iface})`).join(', ');
-    if (ips) lines.push(el('p', {}, 'Envía el OSC desde MA3 o QLab a: ', el('span', { class: 'ips' }, ips)));
+    if (ips) lines.push(el('p', {}, t('osc.st.sendTo'), el('span', { class: 'ips' }, ips)));
     const ports = store.get('sources').filter((s) => s.enabled && Number(s.port) > 0).map((s) => `${s.name} → ${s.port}`).join(', ');
-    if (ports) lines.push(el('p', {}, `Puertos: ${ports}`));
-    if (osc.rtt != null) lines.push(el('p', { class: 'help' }, `Retardo de red: ${osc.rtt.toFixed(0)} ms ida y vuelta (corregido en las marcas)`));
+    if (ports) lines.push(el('p', {}, t('osc.st.ports', { list: ports })));
+    if (osc.rtt != null) lines.push(el('p', { class: 'help' }, t('osc.st.rtt', { ms: osc.rtt.toFixed(0) })));
   } else if (st === 'connecting') {
-    lines.push(el('p', {}, 'Conectando… Si el navegador pregunta por el acceso a la red local, pulsa Permitir.'));
+    lines.push(el('p', {}, t('osc.st.connecting')));
   } else if (st === 'error') {
-    lines.push(el('p', {}, el('b', {}, 'Sin conexión. '), osc.statusText || ''));
+    lines.push(el('p', {}, el('b', {}, t('osc.st.noConn')), osc.statusText || ''));
     if (location.protocol === 'https:' && !osc.servedByBridge) {
-      lines.push(el('p', { class: 'help' }, 'Desde una página https: en Safari, Firefox o iPhone pulsa «Aceptar certificado», confirma el aviso y vuelve a conectar. En Chrome basta con permitir el acceso a la red local.'));
+      lines.push(el('p', { class: 'help' }, t('osc.st.httpsHelp')));
     }
   } else {
-    lines.push(el('p', {}, osc.statusText || 'Sin conectar.'));
-    if (osc.servedByBridge) lines.push(el('p', { class: 'help' }, `Esta app la está sirviendo el puente de ${location.hostname}: pulsa Conectar.`));
+    lines.push(el('p', {}, osc.statusText || t('osc.st.off')));
+    if (osc.servedByBridge) lines.push(el('p', { class: 'help' }, t('osc.st.servedBy', { host: location.hostname })));
   }
   box.replaceChildren(...lines);
   const cert = osc.certUrl();
@@ -299,13 +320,17 @@ async function maybeAutoConnect() {
   if (!host) return;
   if (!osc.servedByBridge && location.protocol === 'https:') {
     const perm = await localNetworkPermission();
-    if (perm === 'prompt') { osc.setStatus('off', 'Pulsa Conectar para enlazar con el puente.'); return; }
+    if (perm === 'prompt') { osc.setStatus('off', 'osc.st.pressConnect'); return; }
   }
   osc.connect();
 }
 
 /* =============================== Cámara y audio =============================== */
-function setStageHint(text) { $('#stageHint').textContent = text || ''; }
+/** Text sota el botó de la càmera. Es passa com a funció perquè es pugui tornar a traduir. */
+function setStageHint(fn) {
+  stageHint = typeof fn === 'function' ? fn : null;
+  $('#stageHint').textContent = stageHint ? stageHint() : '';
+}
 
 function inFrame() {
   try { return window.self !== window.top; } catch { return true; }
@@ -313,11 +338,11 @@ function inFrame() {
 
 async function startCamera() {
   if (!window.isSecureContext) {
-    setStageHint('La cámara solo funciona en páginas https:// o en http://localhost. Abre la app desde larryspi.com o desde https://IP-del-puente:8443.');
+    setStageHint(() => t('hint.insecure'));
     return false;
   }
-  if (!Media.supported()) { setStageHint('Este navegador no permite usar la cámara.'); return false; }
-  setStageHint('Pidiendo permiso para la cámara y el micrófono…');
+  if (!Media.supported()) { setStageHint(() => t('hint.noMedia')); return false; }
+  setStageHint(() => t('hint.asking'));
   try {
     await media.start();
     const v = $('#liveVideo');
@@ -325,18 +350,16 @@ async function startCamera() {
     await v.play().catch(() => {});
     cameraOn = true;
     $('#stageEmpty').hidden = true;
-    setStageHint('');
+    setStageHint(null);
     updateCameraUi();
     refreshDevices();
     return true;
   } catch (err) {
     cameraOn = false;
     $('#stageEmpty').hidden = false;
-    const msg = inFrame() && err.name === 'NotAllowedError'
-      ? 'La página que contiene la app no le deja usar la cámara. Ábrela en su propia pestaña.'
-      : mediaErrorText(err);
-    setStageHint(msg);
-    toast(msg, 'error', 7000);
+    const msgFn = () => (inFrame() && err.name === 'NotAllowedError' ? t('hint.frameBlocked') : mediaErrorText(err));
+    setStageHint(msgFn);
+    toast(msgFn(), 'error', 7000);
     return false;
   }
 }
@@ -344,7 +367,7 @@ async function startCamera() {
 let restartPending = false;
 const restartCamera = debounce(async () => {
   if (!cameraOn) return;
-  if (recorder.active) { restartPending = true; toast('El cambio se aplicará al parar la grabación.', 'warn'); return; }
+  if (recorder.active) { restartPending = true; toast(t('toast.applyAfterRec'), 'warn'); return; }
   await startCamera();
 }, 350);
 
@@ -352,7 +375,7 @@ function updateCameraUi() {
   const d = media.describe();
   const facing = store.get('camera.mode');
   $('#liveVideo').classList.toggle('mirror', cameraOn && facing === 'user' && store.get('camera.mirrorFront'));
-  const which = facing === 'user' ? 'Frontal' : facing === 'device' ? 'Externa' : 'Trasera';
+  const which = t(facing === 'user' ? 'face.user' : facing === 'device' ? 'face.device' : 'face.environment');
   $('#hudCam').textContent = cameraOn ? `${which}, ${d.width || '?'}×${d.height || '?'}${d.fps ? `, ${Math.round(d.fps)} fps` : ''}` : '';
   const caps = media.capabilities();
   const torch = $('#btnTorch');
@@ -370,13 +393,13 @@ function updateCameraUi() {
   const info = $('#camInfo');
   const a = d.audio || {};
   const rows = cameraOn ? [
-    ['Cámara', d.videoLabel || '—'],
-    ['Resolución real', d.width ? `${d.width} × ${d.height}` : '—'],
-    ['Fotogramas', d.fps ? `${Math.round(d.fps)} por segundo` : '—'],
-    ['Orientación', d.facing === 'user' ? 'Frontal' : d.facing === 'environment' ? 'Trasera' : 'Externa o sin dato'],
-    ['Micrófono', d.audioLabel || 'Sin audio'],
-    ['Audio', a.sampleRate ? `${a.sampleRate} Hz, ${a.channelCount || '?'} canal(es)` : '—'],
-  ] : [['Estado', 'Cámara apagada']];
+    [t('cam.k.camera'), d.videoLabel || '—'],
+    [t('cam.k.res'), d.width ? `${d.width} × ${d.height}` : '—'],
+    [t('cam.k.fps'), d.fps ? t('cam.v.fps', { n: Math.round(d.fps) }) : '—'],
+    [t('cam.k.facing'), d.facing === 'user' ? t('face.user') : d.facing === 'environment' ? t('face.environment') : t('cam.v.extOrUnknown')],
+    [t('cam.k.mic'), d.audioLabel || t('cam.v.noAudio')],
+    [t('cam.k.audio'), a.sampleRate ? t('cam.v.audio', { rate: a.sampleRate, ch: a.channelCount || '?' }) : '—'],
+  ] : [[t('cam.k.state'), t('cam.v.off')]];
   info.replaceChildren(...rows.flatMap(([k, v]) => [el('dt', {}, k), el('dd', {}, v)]));
 }
 
@@ -385,14 +408,14 @@ async function refreshDevices() {
   try { list = await media.devices(); } catch { return; }
   const noLabel = (d) => !d.label;
   const cam = $('#camDevice');
-  cam.replaceChildren(...(list.video.length ? list.video.map((d, i) => el('option', { value: d.deviceId }, d.label || `Cámara ${i + 1}`))
-    : [el('option', { value: '' }, 'No se detectan cámaras')]));
-  if (list.video.some(noLabel)) cam.prepend(el('option', { value: '', disabled: true }, 'Activa la cámara para ver los nombres'));
+  cam.replaceChildren(...(list.video.length ? list.video.map((d, i) => el('option', { value: d.deviceId }, d.label || t('dev.cam', { n: i + 1 })))
+    : [el('option', { value: '' }, t('dev.noCams'))]));
+  if (list.video.some(noLabel)) cam.prepend(el('option', { value: '', disabled: true }, t('dev.needPermission')));
   const aud = $('#audDevice');
-  aud.replaceChildren(...(list.audio.length ? list.audio.map((d, i) => el('option', { value: d.deviceId }, d.label || `Entrada ${i + 1}`))
-    : [el('option', { value: '' }, 'No se detectan entradas')]));
+  aud.replaceChildren(...(list.audio.length ? list.audio.map((d, i) => el('option', { value: d.deviceId }, d.label || t('dev.input', { n: i + 1 })))
+    : [el('option', { value: '' }, t('dev.noInputs'))]));
   const mix = $('#mixDevice');
-  mix.replaceChildren(el('option', { value: '' }, 'Ninguna'), ...list.audio.map((d, i) => el('option', { value: d.deviceId }, d.label || `Entrada ${i + 1}`)));
+  mix.replaceChildren(el('option', { value: '' }, t('dev.none')), ...list.audio.map((d, i) => el('option', { value: d.deviceId }, d.label || t('dev.input', { n: i + 1 }))));
   syncBindings('camera');
   syncBindings('audio');
 }
@@ -463,8 +486,8 @@ function releaseWakeLock() {
 async function startRecording() {
   if (recorder.state === 'paused') { recorder.resume(); return; }
   if (recorder.active || recorder.state === 'stopping') return;
-  if (rendering) { toast('Espera a que termine el render antes de grabar.', 'warn'); return; }
-  if (!recorderSupported()) { toast('Este navegador no puede grabar vídeo. Usa Chrome, Edge, Firefox o Safari reciente.', 'error', 7000); return; }
+  if (rendering) { toast(t('toast.waitRender'), 'warn'); return; }
+  if (!recorderSupported()) { toast(t('toast.noRecorder'), 'error', 7000); return; }
   if (!cameraOn && !(await startCamera())) return;
   await media.resumeAudio();
   const q = store.get('quality');
@@ -480,17 +503,17 @@ async function startRecording() {
     liveStream = bc.captureStream(fps);
     if (media.recAudioTrack) liveStream.addTrack(media.recAudioTrack.clone());
   }
-  const project = (store.get('project.name') || 'Mi show').trim();
-  const prev = (await storage.listTakes()).filter((t) => t.project === project).length;
+  const project = (store.get('project.name') || t('default.project')).trim();
+  const prev = (await storage.listTakes()).filter((tk) => tk.project === project).length;
   try {
     await recorder.start({
       stream: media.recordStream(), liveStream, quality: q,
-      name: `${project}, toma ${prev + 1}`, project,
+      name: t('take.name', { project, n: prev + 1 }), project,
       sources: store.get('sources'), width: W, height: H, fps,
       logDuringPause: store.get('osc.logDuringPause'),
     });
   } catch (err) {
-    toast(`No se pudo empezar a grabar: ${err.message}`, 'error', 7000);
+    toast(t('toast.recStartFail', { msg: err.message }), 'error', 7000);
     return;
   }
   review.activeTakeId = recorder.take.id;
@@ -508,8 +531,8 @@ async function stopRecording() {
   if (restartPending) { restartPending = false; restartCamera(); }
   if (!res) return;
   const n = res.take.events.length;
-  toast(`Toma guardada: ${fmtTime(res.take.duration, 1)} y ${n} ${n === 1 ? 'orden' : 'órdenes'}.`, 'ok', 6000, {
-    label: 'Revisar', fn: () => { showTab('revision'); review.refresh(res.take.id); },
+  toast(t('toast.takeSaved', { dur: fmtTime(res.take.duration, 1), orders: tn('n.orders', n) }), 'ok', 6000, {
+    label: t('btn.review'), fn: () => { showTab('revision'); review.refresh(res.take.id); },
   });
   updateStorageLine();
   review.refresh(res.take.id);
@@ -519,42 +542,47 @@ function updateRecUi() {
   const st = recorder.state;
   const rec = $('#btnRec');
   rec.dataset.state = st;
-  $('.t-rec-label', rec).textContent = st === 'recording' ? 'Grabando' : st === 'paused' ? 'Seguir' : st === 'stopping' ? 'Guardando…' : 'Grabar';
-  rec.setAttribute('aria-label', st === 'paused' ? 'Seguir grabando' : 'Grabar');
+  $('.t-rec-label', rec).textContent = t(st === 'recording' ? 'rec.btn.recording' : st === 'paused' ? 'rec.btn.resume' : st === 'stopping' ? 'rec.btn.saving' : 'rec.btn.rec');
+  rec.setAttribute('aria-label', t(st === 'paused' ? 'rec.aria.resume' : 'rec.btn.rec'));
   rec.disabled = st === 'stopping';
   $('#btnPause').disabled = !(st === 'recording' || st === 'paused');
-  $('#btnPauseLabel').textContent = st === 'paused' ? 'Seguir' : 'Pausar';
+  $('#btnPauseLabel').textContent = t(st === 'paused' ? 'rec.btn.resume' : 'rec.btn.pause');
   $('#btnStop').disabled = !(st === 'recording' || st === 'paused');
   $('#btnMarker').disabled = !(st === 'recording' || st === 'paused');
   $('#tc').dataset.state = st;
   const hud = $('#hudRec');
   hud.hidden = !(st === 'recording' || st === 'paused');
-  hud.textContent = st === 'paused' ? 'PAUSA' : 'REC';
+  hud.textContent = st === 'paused' ? t('rec.paused') : 'REC';
   hud.classList.toggle('paused', st === 'paused');
-  $('#recState').textContent = {
-    idle: cameraOn ? 'Lista para grabar' : 'Activa la cámara para grabar',
-    recording: 'Grabando. Las órdenes OSC se guardan con su instante exacto.',
-    paused: 'En pausa',
-    stopping: 'Guardando la toma…',
-  }[st] || '';
+  const stateKey = { idle: cameraOn ? 'rec.state.ready' : 'rec.state.noCam', recording: 'rec.state.recording', paused: 'rec.state.paused', stopping: 'rec.state.stopping' }[st];
+  $('#recState').textContent = stateKey ? t(stateKey) : '';
 }
 
 async function updateStorageLine() {
   const line = $('#storageLine');
-  if (storage.memoryOnly) { line.textContent = 'Modo privado: las tomas se pierden al cerrar la página. Descárgalas antes.'; return; }
+  if (storage.memoryOnly) { line.textContent = t('storage.private'); return; }
   const est = await storage.estimate();
-  const offline = offlineState === 'ready' || offlineState === 'bridge' ? ' La app funciona sin internet.' : '';
+  const offline = offlineState === 'ready' || offlineState === 'bridge' ? t('storage.offline') : '';
   if (est && est.quota) {
     const free = est.quota - (est.usage || 0);
-    line.textContent = `Las tomas se guardan en este dispositivo. Espacio disponible aprox.: ${fmtBytes(free)}.${offline}`;
-  } else line.textContent = `Las tomas se guardan en este dispositivo.${offline}`;
+    line.textContent = t('storage.free', { free: fmtBytes(free) }) + offline;
+  } else line.textContent = t('storage.plain') + offline;
 }
 
 /* =============================== Calidad =============================== */
 function fillMimeSelect(sel) {
   const mimes = supportedMimes();
-  sel.replaceChildren(el('option', { value: 'auto' }, `Automático${mimes[0] ? ` (${(MIME_LABELS[mimes[0]] || mimes[0]).split(' (')[0]})` : ''}`),
-    ...mimes.map((m) => el('option', { value: m }, MIME_LABELS[m] || m)));
+  sel.replaceChildren(el('option', { value: 'auto' }, `${t('q.auto')}${mimes[0] ? ` (${mimeLabel(mimes[0], true)})` : ''}`),
+    ...mimes.map((m) => el('option', { value: m }, mimeLabel(m))));
+}
+
+function fillPositionSelects() {
+  const pos = positions();
+  $$('select[data-options="positions"]').forEach((s) => s.replaceChildren(...Object.entries(pos).map(([v, l]) => el('option', { value: v }, l))));
+}
+
+function fillPresetSelect() {
+  $('#renderPreset').replaceChildren(...Object.keys(RENDER_PRESETS).map((k) => el('option', { value: k }, t(`r.p.${k}`))), el('option', { value: 'custom' }, t('r.p.custom')));
 }
 
 function refreshQualityTab() {
@@ -562,25 +590,25 @@ function refreshQualityTab() {
   $('#customRes').hidden = q.resolution !== 'custom';
   const perMin = estimateSize(60, Number(q.recBitrate) || 8, Number(q.audioBitrate) || 160);
   $('#recEstimate').textContent = recorderSupported()
-    ? `Ocupa unos ${fmtBytes(perMin)} por minuto (${fmtBytes(perMin * 60)} por hora).`
-    : 'Este navegador no puede grabar vídeo: usa Chrome, Edge, Firefox o Safari reciente.';
+    ? t('q.estimate', { perMin: fmtBytes(perMin), perHour: fmtBytes(perMin * 60) })
+    : t('q.noRecorder');
 }
 
 /* =============================== Render =============================== */
 let renderTakes = [];
 async function refreshRenderTab() {
-  renderTakes = (await storage.listTakes()).filter((t) => t.status !== 'recording');
+  renderTakes = (await storage.listTakes()).filter((tk) => tk.status !== 'recording');
   const sel = $('#renderTake');
   const prev = sel.value || (review && review.take && review.take.id);
   sel.replaceChildren(...(renderTakes.length
-    ? renderTakes.map((t) => el('option', { value: t.id }, `${t.name} (${fmtTime(t.duration || 0, 0)})`))
-    : [el('option', { value: '' }, 'No hay tomas todavía')]));
-  if (prev && renderTakes.some((t) => t.id === prev)) sel.value = prev;
+    ? renderTakes.map((tk) => el('option', { value: tk.id }, `${tk.name} (${fmtTime(tk.duration || 0, 0)})`))
+    : [el('option', { value: '' }, t('r.noTakes'))]));
+  if (prev && renderTakes.some((tk) => tk.id === prev)) sel.value = prev;
   updateRenderOptions();
 }
 
 function selectedRenderTake() {
-  return renderTakes.find((t) => t.id === $('#renderTake').value) || null;
+  return renderTakes.find((tk) => tk.id === $('#renderTake').value) || null;
 }
 
 function updateRenderOptions() {
@@ -602,12 +630,12 @@ function updateRenderOptions() {
   const est = $('#renderEstimate');
   const btn = $('#btnRender');
   btn.disabled = !take || Boolean(rendering);
-  if (!take) { est.textContent = ''; $('#ffmpegCmd').textContent = 'Graba o importa una toma primero.'; return; }
+  if (!take) { est.textContent = ''; $('#ffmpegCmd').textContent = t('r.noTakeCmd'); return; }
   const { w, h } = outputSize(take.width || 1920, take.height || 1080, r.resolution);
   const bytes = estimateSize(take.duration || 0, Number(r.videoBitrate) || 6, Number(r.audioBitrate) || 160);
-  est.textContent = `Salida: ${w}×${h}. Tamaño aproximado: ${fmtBytes(bytes)}. Tiempo de render: unos ${fmtTime(take.duration || 0, 0)}.`;
+  est.textContent = t('r.estimate', { w, h, size: fmtBytes(bytes), dur: fmtTime(take.duration || 0, 0) });
   const base = X.baseName(take);
-  $('#ffmpegCmd').textContent = X.ffmpegCommand(`${base}.${extForMime(take.mimeType)}`, `${base}_marcas.ass`, `${base}_final.mp4`, { audioKbps: Number(r.audioBitrate) || 160 });
+  $('#ffmpegCmd').textContent = X.ffmpegCommand(`${base}.${extForMime(take.mimeType)}`, `${base}_${t('file.marks')}.ass`, `${base}_final.mp4`, { audioKbps: Number(r.audioBitrate) || 160 });
 }
 
 function applyPreset(key) {
@@ -623,10 +651,10 @@ function applyPreset(key) {
 async function startRender() {
   const take = selectedRenderTake();
   if (!take || rendering) return;
-  if (recorder.active) { toast('Para renderizar, primero para la grabación.', 'warn'); return; }
-  if (!recorderSupported()) { toast('Este navegador no puede codificar vídeo. Usa el render con FFmpeg.', 'error'); return; }
+  if (recorder.active) { toast(t('r.stopFirst'), 'warn'); return; }
+  if (!recorderSupported()) { toast(t('r.noEncoder'), 'error'); return; }
   const blob = await loadTakeBlob(take, 'clean');
-  if (!blob) { toast('No se encuentra el vídeo de esta toma.', 'error'); return; }
+  if (!blob) { toast(t('r.noVideo'), 'error'); return; }
   if (review && review.video) review.video.pause();
   rendering = new AbortController();
   requestWakeLock();
@@ -638,31 +666,32 @@ async function startRender() {
   $('#renderResult').hidden = true;
   const preview = $('#renderPreview');
   preview.hidden = false;
-  const status = $('#renderStatus');
   const bar = $('#renderBar');
-  status.textContent = 'Preparando…';
+  setRenderStatus('r.preparing');
   try {
     const out = await renderVideo({
       blob, take, events: take.events, sources, overlay: ov,
       settings: { ...r, timecode: ov.timecode, clock: ov.clock, title: ov.title },
-      title: take.project, clockMs: (t) => wallClockAt(take, t), timeLabel: (at) => fmtTime(at, 2),
+      title: take.project, clockMs: (sec) => wallClockAt(take, sec), timeLabel: (at) => fmtTime(at, 2),
       previewCanvas: preview, signal: rendering.signal,
       requestGesture: (fn) => new Promise((resolve, reject) => {
-        status.textContent = 'El navegador pide un toque para reproducir el vídeo con sonido.';
-        toast('Toca «Empezar» para iniciar el render.', 'warn', 120000, { label: 'Empezar', fn: () => fn().then(resolve, reject) });
+        setRenderStatus('r.gesture');
+        toast(t('r.gestureToast'), 'warn', 120000, { label: t('btn.start'), fn: () => fn().then(resolve, reject) });
       }),
       onProgress: (p) => {
         bar.style.width = `${(p.progress * 100).toFixed(1)}%`;
-        status.textContent = `Renderizando ${Math.round(p.progress * 100)} % (${fmtTime(p.time, 0)} de ${fmtTime(p.duration, 0)})`
-          + (p.eta != null ? `, quedan unos ${fmtTime(p.eta, 0)}` : '') + '. No cambies de pestaña.';
+        setRenderStatus('r.progress', {
+          p: Math.round(p.progress * 100), t: fmtTime(p.time, 0), d: fmtTime(p.duration, 0),
+          eta: p.eta != null ? { key: 'r.eta', params: { eta: fmtTime(p.eta, 0) } } : '',
+        });
       },
     });
-    if (!out) { status.textContent = 'Render cancelado.'; bar.style.width = '0'; return; }
+    if (!out) { setRenderStatus('r.cancelled'); bar.style.width = '0'; return; }
     take.hasRender = true;
     take.renderMime = out.mime;
     take.renderDuration = out.duration;
     take.renderInfo = { width: out.width, height: out.height, fps: out.fps, size: out.blob.size, at: Date.now() };
-    await storage.putBlob(take.id, 'render', out.blob).catch(() => toast('No cabe el render en el almacenamiento; descárgalo ahora.', 'warn', 7000));
+    await storage.putBlob(take.id, 'render', out.blob).catch(() => toast(t('r.noSpace'), 'warn', 7000));
     await storage.saveTake(take);
     const url = URL.createObjectURL(out.blob);
     const rv = $('#renderVideo');
@@ -670,13 +699,13 @@ async function startRender() {
     rv.dataset.url = url;
     rv.src = url;
     $('#renderResult').hidden = false;
-    $('#renderInfo').textContent = `${out.width}×${out.height}, ${fmtBytes(out.blob.size)}, ${(MIME_LABELS[out.mime] || out.mime).split(' (')[0]}`;
+    $('#renderInfo').textContent = `${out.width}×${out.height}, ${fmtBytes(out.blob.size)}, ${mimeLabel(out.mime, true)}`;
     $('#btnRenderDownload').onclick = () => download(out.blob, `${X.baseName(take)}_final.${extForMime(out.mime)}`);
-    status.textContent = 'Render terminado. También lo tienes en Revisión → Versión → Render final.';
-    toast('Vídeo final listo', 'ok');
+    setRenderStatus('r.done');
+    toast(t('r.doneToast'), 'ok');
   } catch (err) {
-    status.textContent = `El render ha fallado: ${err.message}`;
-    toast(`El render ha fallado: ${err.message}`, 'error', 7000);
+    setRenderStatus('r.failed', { msg: err.message });
+    toast(t('r.failed', { msg: err.message }), 'error', 7000);
   } finally {
     rendering = null;
     preview.hidden = true;
@@ -686,8 +715,53 @@ async function startRender() {
   }
 }
 
-/* =============================== Arranque =============================== */
+/** Estat del render, desat com a clau perquè es pugui traduir de nou */
+function setRenderStatus(key, params) {
+  renderMsg = { key, params };
+  showRenderStatus();
+}
+
+function showRenderStatus() {
+  const p = { ...(renderMsg.params || {}) };
+  for (const [k, v] of Object.entries(p)) if (v && typeof v === 'object' && v.key) p[k] = t(v.key, v.params);
+  $('#renderStatus').textContent = t(renderMsg.key, p);
+}
+
+/* =============================== Idioma =============================== */
+function relocalize() {
+  applyI18n();
+  $$('.lang [data-lang]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.lang === getLang())));
+  fillPositionSelects();
+  fillMimeSelect($('#recMime'));
+  fillMimeSelect($('#renderMime'));
+  fillPresetSelect();
+  renderSources();
+  renderLeds();
+  updateLinkUi();
+  updateRecUi();
+  updateCameraUi();
+  refreshDevices();
+  refreshQualityTab();
+  refreshRenderTab();
+  updateOfflineUi();
+  setStageHint(stageHint);
+  showRenderStatus();
+  if (review) review.relocalize();
+  syncBindings('*');
+}
+
+/* =============================== Arrencada =============================== */
 function wire() {
+  // Idioma
+  $$('.lang [data-lang]').forEach((b) => b.addEventListener('click', () => {
+    if (b.dataset.lang === getLang()) return;
+    const oldDefault = t('default.project');
+    setLang(b.dataset.lang);
+    // Si el projecte encara té el nom per defecte, també es tradueix
+    if (store.get('project.name') === oldDefault) store.set('project.name', t('default.project'));
+    relocalize();
+  }));
+
   // Pestañas
   $$('.tabs [role="tab"]').forEach((b) => b.addEventListener('click', () => showTab(b.dataset.tab)));
   const tabsEl = $('.tabs');
@@ -705,29 +779,29 @@ function wire() {
   $('#btnStop').addEventListener('click', stopRecording);
   $('#btnMarker').addEventListener('click', addMarker);
   $('#btnFlip').addEventListener('click', () => {
-    if (recorder.active) { toast('No se puede cambiar de cámara mientras grabas.', 'warn'); return; }
+    if (recorder.active) { toast(t('toast.flipRec'), 'warn'); return; }
     store.set('camera.mode', store.get('camera.mode') === 'user' ? 'environment' : 'user');
     syncBindings('camera');
     if (!cameraOn) startCamera();
   });
   $('#btnTorch').addEventListener('click', async (e) => {
     const on = e.currentTarget.getAttribute('aria-pressed') !== 'true';
-    try { await media.setTorch(on); e.currentTarget.setAttribute('aria-pressed', String(on)); } catch { toast('Esta cámara no permite usar la linterna.', 'warn'); }
+    try { await media.setTorch(on); e.currentTarget.setAttribute('aria-pressed', String(on)); } catch { toast(t('toast.torchNo'), 'warn'); }
   });
   $('#zoom').addEventListener('input', (e) => {
     $('#zoomOut').textContent = `${Number(e.target.value).toFixed(1)}×`;
     media.setZoom(e.target.value).catch(() => {});
   });
   recorder.addEventListener('state', updateRecUi);
-  recorder.addEventListener('storage-error', () => toast('No queda espacio para guardar la grabación en el dispositivo. Para y descarga la toma.', 'error', 9000));
-  recorder.addEventListener('error', (e) => toast(`Error de grabación: ${e.detail && e.detail.message ? e.detail.message : e.detail}`, 'error', 8000));
+  recorder.addEventListener('storage-error', () => toast(t('toast.storageFull'), 'error', 9000));
+  recorder.addEventListener('error', (e) => toast(t('toast.recError', { msg: e.detail && e.detail.message ? e.detail.message : e.detail }), 'error', 8000));
   media.addEventListener('ended', () => {
     cameraOn = false;
     $('#stageEmpty').hidden = false;
-    setStageHint('La cámara se ha desconectado o el sistema la ha cerrado.');
+    setStageHint(() => t('hint.cameraEnded'));
     if (recorder.active) stopRecording();
   });
-  media.addEventListener('fallback', () => toast('No se encuentra el dispositivo elegido: uso la cámara y el micrófono predeterminados.', 'warn', 6000));
+  media.addEventListener('fallback', () => toast(t('toast.fallbackDevice'), 'warn', 6000));
   media.addEventListener('warning', (e) => toast(e.detail.message, 'warn', 6000));
 
   // Cámara y audio
@@ -747,7 +821,7 @@ function wire() {
   osc.addEventListener('ports', updatePortBadges);
   osc.addEventListener('sync', debounce(updateLinkUi, 1500));
   osc.addEventListener('osc', (e) => onOsc(e.detail));
-  osc.addEventListener('selftest', (e) => toast(e.detail.ok ? `Prueba enviada al puerto ${e.detail.port}: debería aparecer en la lista` : `No se pudo enviar la prueba: ${e.detail.error}`, e.detail.ok ? 'ok' : 'error'));
+  osc.addEventListener('selftest', (e) => toast(e.detail.ok ? t('src.selftestOk', { p: e.detail.port }) : t('src.selftestFail', { err: e.detail.error }), e.detail.ok ? 'ok' : 'error'));
   $('#btnAddSource').addEventListener('click', () => {
     const list = store.get('sources');
     const s = newSource($('#sourcePreset').value);
@@ -766,18 +840,18 @@ function wire() {
     const s = store.get('sources')[i];
     if (!s) return;
     if (b.dataset.act === 'remove') {
-      if (!(await confirmDialog(`¿Quitar la fuente «${s.name}»? Las tomas ya grabadas conservan sus órdenes.`, { ok: 'Quitar', danger: true }))) return;
+      if (!(await confirmDialog(t('src.removeConfirm', { name: s.name }), { ok: t('src.remove'), danger: true }))) return;
       store.get('sources').splice(i, 1);
       store.touch('sources');
       renderSources();
       osc.sendPorts();
     } else if (b.dataset.act === 'test') {
-      onOsc({ port: s.port || 0, ip: 'prueba', from: 'prueba local', address: '/larryspi/prueba', args: [{ t: 's', v: `Prueba de ${s.name}` }], ts: nowMs(), forceSource: s.id, test: true });
+      onOsc({ port: s.port || 0, ip: 'test', from: t('test.from'), address: '/larryspi/test', args: [{ t: 's', v: t('test.arg', { name: s.name }) }], ts: nowMs(), forceSource: s.id, test: true });
       showTab('grabar');
-      if (!cameraOn) toast('Activa la cámara para ver la marca sobre la imagen.', 'info');
+      if (!cameraOn) toast(t('toast.camForMark'), 'info');
     } else if (b.dataset.act === 'selftest') {
-      if (osc.status !== 'on') { toast('Conecta primero el puente.', 'warn'); return; }
-      if (!Number(s.port)) { toast('Esta fuente escucha todos los puertos: pon un puerto para probarlo.', 'warn'); return; }
+      if (osc.status !== 'on') { toast(t('src.connectFirst'), 'warn'); return; }
+      if (!Number(s.port)) { toast(t('src.anyPortTest'), 'warn'); return; }
       osc.selftest(s.port);
     }
   });
@@ -788,7 +862,7 @@ function wire() {
   $('#btnRender').addEventListener('click', startRender);
   $('#btnRenderCancel').addEventListener('click', () => { if (rendering) rendering.abort(); });
   $('#btnCopyCmd').addEventListener('click', async () => {
-    try { await navigator.clipboard.writeText($('#ffmpegCmd').textContent); toast('Comando copiado', 'ok', 2000); } catch { toast('No se pudo copiar: selecciónalo a mano.', 'warn'); }
+    try { await navigator.clipboard.writeText($('#ffmpegCmd').textContent); toast(t('r.copied'), 'ok', 2000); } catch { toast(t('r.copyFail'), 'warn'); }
   });
   $('#btnDlClean').addEventListener('click', async () => {
     const take = selectedRenderTake();
@@ -803,7 +877,7 @@ function wire() {
     const text = X.toASS(take, effectiveSources(take, store.get('sources')), {
       exclude: new Set(store.get('render.exclude') || []), width: take.width, height: take.height, overlay: ov, timecode: ov.timecode, fps: Number(take.fps) || 30,
     });
-    download(new Blob([text], { type: 'text/plain;charset=utf-8' }), `${X.baseName(take)}_marcas.ass`);
+    download(new Blob([text], { type: 'text/plain;charset=utf-8' }), `${X.baseName(take)}_${t('file.marks')}.ass`);
   });
 
   // Cambios de ajustes
@@ -870,7 +944,7 @@ function wire() {
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) { if (recorder.active) recorder.flush(); return; }
     if (recorder.active || rendering) requestWakeLock();
-    if (recorder.active && media.videoTrack && media.videoTrack.muted) toast('El sistema ha pausado la cámara mientras la app estaba en segundo plano.', 'warn', 7000);
+    if (recorder.active && media.videoTrack && media.videoTrack.muted) toast(t('toast.bgPaused'), 'warn', 7000);
   });
   window.addEventListener('pagehide', () => { if (recorder.active) recorder.flush(); });
 }
@@ -886,16 +960,14 @@ function updateOfflineUi() {
   const box = $('#offlineStatus');
   const standalone = isStandalone();
   const msg = {
-    checking: ['connecting', 'Comprobando…'],
-    ready: ['on', standalone
-      ? 'Estás usando la app instalada: se abre aunque no haya internet.'
-      : 'La app está guardada en este dispositivo: esta dirección se abre aunque no haya internet. Instálala para tenerla como una app más.'],
-    bridge: ['on', 'Esta copia la sirve el puente desde tu red local, así que no necesita internet.'],
-    unavailable: ['off', 'Para guardarla en el dispositivo, ábrela una vez con internet desde su dirección https (por ejemplo, desde larryspi.com).'],
-    error: ['error', 'El navegador no ha dejado guardar la app en este dispositivo. Ábrela con internet desde su dirección https.'],
+    checking: ['connecting', 'off.checking'],
+    ready: ['on', standalone ? 'off.readyApp' : 'off.ready'],
+    bridge: ['on', 'off.bridge'],
+    unavailable: ['off', 'off.unavailable'],
+    error: ['error', 'off.error'],
   }[offlineState];
   box.dataset.state = msg[0];
-  box.replaceChildren(el('p', {}, msg[1]));
+  box.replaceChildren(el('p', {}, t(msg[1])));
   $('#btnInstall').hidden = !installEvt || standalone;
   $('#offlineIos').hidden = !(isIOS() && !standalone && offlineState === 'ready');
   $('#offlineIosCert').hidden = !(isIOS() && !osc.servedByBridge);
@@ -918,10 +990,10 @@ async function setupOffline() {
     updateOfflineUi();
     if (!store.get('ui.installHint')) {
       store.set('ui.installHint', true, { silent: true });
-      toast('Instala la app para abrirla aunque no haya internet.', 'info', 10000, { label: 'Instalar', fn: promptInstall });
+      toast(t('off.installHint'), 'info', 10000, { label: t('btn.install'), fn: promptInstall });
     }
   });
-  window.addEventListener('appinstalled', () => { installEvt = null; updateOfflineUi(); toast('App instalada', 'ok'); });
+  window.addEventListener('appinstalled', () => { installEvt = null; updateOfflineUi(); toast(t('off.installed'), 'ok'); });
   $('#btnInstall').addEventListener('click', promptInstall);
 
   if (!('serviceWorker' in navigator) || !window.isSecureContext) {
@@ -934,7 +1006,7 @@ async function setupOffline() {
     await navigator.serviceWorker.register('./sw.js');
     await navigator.serviceWorker.ready;
     offlineState = 'ready';
-    if (firstTime && !osc.servedByBridge) toast('La app ya está guardada en este dispositivo: podrás abrirla sin internet.', 'ok', 6000);
+    if (firstTime && !osc.servedByBridge) toast(t('off.saved'), 'ok', 6000);
   } catch {
     // Por ejemplo, desde el puente con su certificado propio: no hace falta guardarla
     offlineState = osc.servedByBridge ? 'bridge' : 'error';
@@ -954,11 +1026,25 @@ async function maybeStartCamera() {
   updateRecUi();
 }
 
+/** Alçada de la capçalera fixa, per enganxar el vídeo de Revisió just a sota */
+function trackHeadHeight() {
+  const head = $('.app-head');
+  if (!head) return;
+  const set = () => document.documentElement.style.setProperty('--head-h', `${Math.ceil(head.getBoundingClientRect().height)}px`);
+  set();
+  if ('ResizeObserver' in window) new ResizeObserver(set).observe(head);
+  else window.addEventListener('resize', debounce(set, 150));
+}
+
 async function init() {
-  $$('select[data-options="positions"]').forEach((s) => s.replaceChildren(...Object.entries(POSITIONS).map(([v, l]) => el('option', { value: v }, l))));
+  applyI18n();
+  $$('.lang [data-lang]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.lang === getLang())));
+  trackHeadHeight();
+  fillPositionSelects();
   fillMimeSelect($('#recMime'));
   fillMimeSelect($('#renderMime'));
-  $('#renderPreset').replaceChildren(...Object.entries(RENDER_PRESETS).map(([k, p]) => el('option', { value: k }, p.label)), el('option', { value: 'custom' }, 'Personalizado'));
+  fillPresetSelect();
+  showRenderStatus();
   renderSources();
   bindInputs();
   await storage.init();
@@ -971,13 +1057,13 @@ async function init() {
   updateLinkUi();
   updateRecUi();
   updateStorageLine();
-  if (!window.isSecureContext) setStageHint('Para usar la cámara abre la app por https:// (o en http://localhost en el ordenador del puente).');
+  if (!window.isSecureContext) setStageHint(() => t('hint.insecureStart'));
   if (inFrame()) {
     // Dentro de un iframe (por ejemplo, insertada en Google Sites) el navegador no deja usar la cámara
     const a = $('#btnOpenTab');
     a.href = location.href.split('#')[0];
     a.hidden = false;
-    setStageHint('Estás viendo la app dentro de otra página. Para grabar, ábrela en su propia pestaña.');
+    setStageHint(() => t('hint.inFrame'));
   }
   if (store.get('osc.demo')) osc.startDemo();
   setupOffline();
@@ -991,5 +1077,5 @@ async function init() {
 
 init().catch((err) => {
   console.error(err);
-  toast(`Error al iniciar la app: ${err.message}`, 'error', 10000);
+  toast(t('toast.startError', { msg: err.message }), 'error', 10000);
 });

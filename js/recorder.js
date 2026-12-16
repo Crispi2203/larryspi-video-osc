@@ -2,6 +2,7 @@
 import { storage } from './storage.js';
 import { uid, nowMs } from './util.js';
 import { fixWebmDuration } from './webm-fix.js';
+import { t } from './i18n.js';
 
 // Orden de preferencia: MP4 H.264 (se abre en todas partes), luego WebM, y MP4 genérico al final
 // (en algunos navegadores "video/mp4" sin códec graba VP9, que QuickTime y iPhone no abren).
@@ -16,16 +17,23 @@ export const MIME_CANDIDATES = [
   'video/mp4',
 ];
 
-export const MIME_LABELS = {
-  'video/mp4;codecs=avc1.42E01F,mp4a.40.2': 'MP4, H.264 Baseline + AAC (máxima compatibilidad)',
-  'video/mp4;codecs=avc1.640028,mp4a.40.2': 'MP4, H.264 High + AAC',
-  'video/mp4;codecs=avc1,mp4a.40.2': 'MP4, H.264 + AAC',
-  'video/mp4': 'MP4 (códec del navegador)',
-  'video/webm;codecs=vp9,opus': 'WebM, VP9 + Opus (archivos más pequeños)',
-  'video/webm;codecs=vp8,opus': 'WebM, VP8 + Opus',
-  'video/webm;codecs=av01,opus': 'WebM, AV1 + Opus (lento en móviles)',
-  'video/webm': 'WebM (códec del navegador)',
+const MIME_KEYS = {
+  'video/mp4;codecs=avc1.42E01F,mp4a.40.2': 'mime.avc-base',
+  'video/mp4;codecs=avc1.640028,mp4a.40.2': 'mime.avc-high',
+  'video/mp4;codecs=avc1,mp4a.40.2': 'mime.avc',
+  'video/mp4': 'mime.mp4',
+  'video/webm;codecs=vp9,opus': 'mime.vp9',
+  'video/webm;codecs=vp8,opus': 'mime.vp8',
+  'video/webm;codecs=av01,opus': 'mime.av1',
+  'video/webm': 'mime.webm',
 };
+
+/** Nom llegible d'un format; short = sense l'explicació entre parèntesis */
+export function mimeLabel(mime, short = false) {
+  const key = MIME_KEYS[mime];
+  const label = key ? t(key) : (mime || '');
+  return short ? label.split(' (')[0] : label;
+}
 
 export function recorderSupported() {
   return typeof window.MediaRecorder === 'function';

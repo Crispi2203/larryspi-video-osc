@@ -2,17 +2,29 @@
   "id": "./",
   "name": "LarrysPiVideoOSC",
   "short_name": "VideoOSC",
-  "description": "Graba vídeo con las órdenes OSC de MA3, QLab y otros sistemas como marcas de agua.",
+  "description": "Grava vídeo amb les ordres OSC de MA3, QLab i altres sistemes com a marques d'aigua.",
   "start_url": "./#grabar",
   "scope": "./",
   "display": "standalone",
   "orientation": "any",
-  "background_color": "#0F1622",
-  "theme_color": "#0F1622",
-  "lang": "es",
+  "background_color": "#0A0A0A",
+  "theme_color": "#111111",
+  "lang": "ca",
   "icons": [
-    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
-    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
-    { "src": "icons/icon.svg", "sizes": "any", "type": "image/svg+xml" }
+    {
+      "src": "icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    },
+    {
+      "src": "icons/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
   ]
 }
