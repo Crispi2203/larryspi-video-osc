@@ -1,0 +1,498 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0F1622">
+<meta name="color-scheme" content="dark">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="VideoOSC">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="description" content="Graba vídeo con las órdenes OSC de grandMA3, QLab y otros sistemas incrustadas como marcas de agua, y revísalas al fotograma.">
+<title>LarrysPiVideoOSC</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="i-pause" viewBox="0 0 24 24"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 4.5v15l12-7.5z"/></symbol>
+    <symbol id="i-stop" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="1.5"/></symbol>
+    <symbol id="i-flip" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12a8 8 0 0 1 13.7-5.6L20 8.5"/><path d="M20 4v4.5h-4.5"/><path d="M20 12a8 8 0 0 1-13.7 5.6L4 15.5"/><path d="M4 20v-4.5h4.5"/></symbol>
+    <symbol id="i-torch" viewBox="0 0 24 24"><path d="M13.5 2 5 13.5h6L10 22l9-12h-6.2z"/></symbol>
+    <symbol id="i-marker" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M6 21V4h11l-2.5 4.5L17 13H6"/></symbol>
+    <symbol id="i-edit" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/></symbol>
+    <symbol id="i-down" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11M7 10.5l5 5 5-5M5 20h14"/></symbol>
+    <symbol id="i-back" viewBox="0 0 24 24"><path d="M6 5h2.2v14H6zM19 5.5v13L9.5 12z"/></symbol>
+    <symbol id="i-fwd" viewBox="0 0 24 24"><path d="M15.8 5H18v14h-2.2zM5 5.5v13l9.5-6.5z"/></symbol>
+  </defs>
+</svg>
+
+<header class="topbar">
+  <div class="brand" aria-label="LarrysPi VideoOSC"><span class="brand-mark">LarrysPi</span><span class="brand-sub">VideoOSC</span></div>
+  <button class="link-status" id="linkStatus" data-state="off" type="button">
+    <span class="led" aria-hidden="true"></span><span id="linkStatusText">Puente sin conectar</span>
+  </button>
+</header>
+
+<nav class="tabs" role="tablist" aria-label="Secciones">
+  <button role="tab" id="t-grabar" data-tab="grabar" aria-controls="tab-grabar" aria-selected="true">Grabar</button>
+  <button role="tab" id="t-revision" data-tab="revision" aria-controls="tab-revision" aria-selected="false">Revisión</button>
+  <button role="tab" id="t-camara" data-tab="camara" aria-controls="tab-camara" aria-selected="false">Cámara</button>
+  <button role="tab" id="t-audio" data-tab="audio" aria-controls="tab-audio" aria-selected="false">Audio</button>
+  <button role="tab" id="t-osc" data-tab="osc" aria-controls="tab-osc" aria-selected="false">OSC</button>
+  <button role="tab" id="t-calidad" data-tab="calidad" aria-controls="tab-calidad" aria-selected="false">Calidad</button>
+  <button role="tab" id="t-render" data-tab="render" aria-controls="tab-render" aria-selected="false">Render</button>
+</nav>
+
+<main>
+<!-- ============================== GRABAR ============================== -->
+<section id="tab-grabar" class="panel" role="tabpanel" aria-labelledby="t-grabar">
+  <div class="rec-layout">
+    <div class="rec-stage">
+      <div class="stage" id="stage">
+        <video id="liveVideo" playsinline muted autoplay></video>
+        <canvas id="liveOverlay" aria-hidden="true"></canvas>
+        <div class="stage-empty" id="stageEmpty">
+          <p class="stage-empty-title">La cámara está apagada</p>
+          <button class="btn btn-primary" id="btnCameraOn" type="button">Activar cámara y micrófono</button>
+          <a class="btn" id="btnOpenTab" target="_blank" rel="noopener" hidden>Abrir la app en una pestaña nueva</a>
+          <p class="hint" id="stageHint"></p>
+        </div>
+      </div>
+      <div class="stage-bar">
+        <span class="hud-rec" id="hudRec" hidden>REC</span>
+        <span class="hud-info" id="hudCam"></span>
+        <span class="spacer"></span>
+        <div class="zoom-row" id="zoomRow" hidden>
+          <label for="zoom">Zoom</label><input type="range" id="zoom" min="1" max="1" step="0.1"><output id="zoomOut">1×</output>
+        </div>
+        <button class="icon-btn" id="btnTorch" type="button" aria-label="Linterna" aria-pressed="false" hidden><svg><use href="#i-torch"/></svg></button>
+        <button class="icon-btn" id="btnFlip" type="button" aria-label="Cambiar entre cámara frontal y trasera" title="Frontal / trasera"><svg><use href="#i-flip"/></svg></button>
+      </div>
+    </div>
+
+    <div class="rec-deck">
+      <div class="tc-block">
+        <div class="tc" id="tc" aria-label="Tiempo de grabación">00:00:00:00</div>
+        <div class="tc-state" id="recState">Lista para grabar</div>
+      </div>
+      <div class="transport">
+        <button class="t-btn" id="btnPause" type="button" disabled><svg><use href="#i-pause"/></svg><span id="btnPauseLabel">Pausar</span></button>
+        <button class="t-rec" id="btnRec" type="button" aria-label="Grabar"><span class="t-rec-ring"><span class="t-rec-dot"></span></span><span class="t-rec-label">Grabar</span></button>
+        <button class="t-btn" id="btnStop" type="button" disabled><svg><use href="#i-stop"/></svg><span>Parar</span></button>
+      </div>
+      <div class="deck-row">
+        <label class="project-field"><span>Proyecto</span><input id="projectName" class="input" data-bind="project.name" autocomplete="off"></label>
+        <button class="btn" id="btnMarker" type="button" disabled title="Añade una marca manual en este instante (tecla M)"><svg><use href="#i-marker"/></svg>Marca</button>
+      </div>
+      <div class="meters">
+        <div class="src-leds" id="srcLeds"></div>
+        <div class="audio-meter" aria-label="Nivel de audio">
+          <span class="audio-meter-label">Audio</span>
+          <div class="meter"><div class="meter-fill" id="meterFill"></div><div class="meter-peak" id="meterPeak"></div></div>
+          <output id="meterDb">—</output>
+        </div>
+      </div>
+      <div class="feed-head"><h2>Órdenes recibidas</h2><span class="feed-count" id="feedCount">0</span></div>
+      <ol class="feed" id="feed" aria-live="off"></ol>
+      <p class="feed-empty" id="feedEmpty">Aquí verás cada orden OSC al llegar. Conecta el puente en la pestaña OSC o activa el modo demostración.</p>
+      <p class="storage-line" id="storageLine"></p>
+    </div>
+  </div>
+</section>
+
+<!-- ============================== REVISIÓN ============================== -->
+<section id="tab-revision" class="panel" role="tabpanel" aria-labelledby="t-revision" hidden>
+  <div class="review-empty" id="reviewEmpty">
+    <h1>Todavía no hay tomas</h1>
+    <p>Graba desde la pestaña Grabar o importa un vídeo con su registro de órdenes.</p>
+    <button class="btn" id="btnImportEmpty" type="button">Importar vídeo y registro</button>
+  </div>
+  <div class="review" id="review" hidden>
+    <div class="review-head">
+      <label class="field take-field"><span>Toma</span><select id="takeSelect" class="input"></select></label>
+      <label class="field version-field"><span>Versión</span><select id="versionSelect" class="input"></select></label>
+      <div class="take-meta" id="takeMeta"></div>
+      <div class="take-actions">
+        <button class="btn" id="btnTakeDownload" type="button"><svg><use href="#i-down"/></svg>Descargar vídeo</button>
+        <details class="menu">
+          <summary class="btn">Exportar registro</summary>
+          <div class="menu-list">
+            <button type="button" data-export="json">Proyecto (.json, para reabrir)</button>
+            <button type="button" data-export="csv">Tabla (.csv, Excel)</button>
+            <button type="button" data-export="srt">Subtítulos (.srt)</button>
+            <button type="button" data-export="vtt">Subtítulos (.vtt)</button>
+            <button type="button" data-export="ass">Marcas con color (.ass)</button>
+          </div>
+        </details>
+        <button class="btn" id="btnImport" type="button">Importar</button>
+        <button class="btn" id="btnTakeRename" type="button">Renombrar</button>
+        <button class="btn btn-danger-ghost" id="btnTakeDelete" type="button">Eliminar toma</button>
+      </div>
+    </div>
+
+    <div class="review-grid">
+      <div class="player-col">
+        <div class="player" id="player">
+          <video id="reviewVideo" controls playsinline preload="metadata"></video>
+          <canvas id="reviewOverlay" aria-hidden="true"></canvas>
+        </div>
+        <canvas class="timeline" id="timeline" height="44" aria-label="Línea de tiempo con las órdenes; toca para saltar"></canvas>
+        <div class="player-tools">
+          <button class="icon-btn" type="button" data-step="-1" aria-label="Retroceder 1 segundo">−1 s</button>
+          <button class="icon-btn" type="button" data-frame="-1" aria-label="Fotograma anterior"><svg><use href="#i-back"/></svg></button>
+          <button class="icon-btn icon-btn-play" type="button" id="btnPlay" aria-label="Reproducir o pausar"><svg><use href="#i-play" id="playIcon"/></svg></button>
+          <button class="icon-btn" type="button" data-frame="1" aria-label="Fotograma siguiente"><svg><use href="#i-fwd"/></svg></button>
+          <button class="icon-btn" type="button" data-step="1" aria-label="Avanzar 1 segundo">+1 s</button>
+          <span class="review-tc" id="reviewTc">00:00:00:00</span>
+          <select id="rate" class="input input-sm" aria-label="Velocidad">
+            <option value="0.25">0,25×</option><option value="0.5">0,5×</option><option value="1" selected>1×</option><option value="2">2×</option>
+          </select>
+          <label class="check check-sm"><input type="checkbox" id="showOverlay" data-bind="review.showOverlay"> Marcas</label>
+        </div>
+      </div>
+
+      <div class="list-col" id="listCol">
+        <div class="list-view" id="listView">
+          <div class="filter-tabs" id="filterTabs" role="tablist" aria-label="Filtrar órdenes por fuente"></div>
+          <div class="list-tools">
+            <input type="search" id="eventSearch" class="input input-sm" placeholder="Buscar orden…" aria-label="Buscar orden">
+            <button class="btn btn-sm" id="btnAddEvent" type="button">Añadir orden</button>
+            <button class="btn btn-sm" id="btnShift" type="button">Ajustar sincronía</button>
+          </div>
+          <div class="event-list" id="eventList" tabindex="0" aria-label="Órdenes OSC; toca una para saltar a ese momento"></div>
+          <label class="check check-sm list-foot"><input type="checkbox" data-bind="review.autoScroll"> Seguir la reproducción</label>
+        </div>
+
+        <form class="edit-view" id="editView" hidden autocomplete="off">
+          <div class="edit-head">
+            <h2>Editar orden</h2>
+            <span class="edit-flag" id="editFlag"></span>
+          </div>
+          <label class="field"><span>Fuente</span><select id="editSource" class="input"></select></label>
+          <label class="field"><span>Momento en el vídeo</span>
+            <input id="editTime" class="input input-mono" inputmode="decimal" placeholder="mm:ss.mmm"></label>
+          <div class="nudge">
+            <button type="button" class="btn btn-sm" id="editUseNow">Usar posición del vídeo</button>
+            <button type="button" class="btn btn-sm" data-nudge="-0.1">−0,1 s</button>
+            <button type="button" class="btn btn-sm" data-nudge="-frame">−1 fot.</button>
+            <button type="button" class="btn btn-sm" data-nudge="frame">+1 fot.</button>
+            <button type="button" class="btn btn-sm" data-nudge="0.1">+0,1 s</button>
+          </div>
+          <p class="help" id="editTc"></p>
+          <label class="field"><span>Dirección OSC</span><input id="editAddress" class="input input-mono" spellcheck="false"></label>
+          <label class="field"><span>Argumentos</span><input id="editArgs" class="input input-mono" spellcheck="false" placeholder='"Go+ Exec 201" 1 0.5'></label>
+          <p class="help">Texto entre comillas, números o true/false, separados por espacios.</p>
+          <label class="field"><span>Nota (opcional)</span><input id="editNote" class="input"></label>
+          <p class="help edit-original" id="editOriginal" hidden></p>
+          <div class="edit-actions">
+            <button type="button" class="btn btn-danger-ghost" id="editDelete">Eliminar</button>
+            <button type="button" class="btn" id="editRestore" hidden>Restaurar original</button>
+            <button type="button" class="btn" id="editDuplicate">Duplicar</button>
+            <span class="spacer"></span>
+            <button type="button" class="btn" id="editCancel">Cancelar</button>
+            <button type="submit" class="btn btn-primary" id="editSave">Guardar</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============================== CÁMARA ============================== -->
+<section id="tab-camara" class="panel settings" role="tabpanel" aria-labelledby="t-camara" hidden>
+  <h1>Cámara</h1>
+  <fieldset class="group">
+    <legend>Qué cámara usar</legend>
+    <div class="choice-list">
+      <label class="choice"><input type="radio" name="camMode" value="environment" data-bind="camera.mode"><span><b>Trasera</b><small>La cámara principal del móvil o tablet.</small></span></label>
+      <label class="choice"><input type="radio" name="camMode" value="user" data-bind="camera.mode"><span><b>Frontal</b><small>La cámara de la pantalla, para encuadrarte tú.</small></span></label>
+      <label class="choice"><input type="radio" name="camMode" value="device" data-bind="camera.mode"><span><b>Externa</b><small>Webcam USB, capturadora HDMI o cámara virtual (OBS, NDI).</small></span></label>
+    </div>
+    <label class="check"><input type="checkbox" data-bind="camera.mirrorFront"> Ver la cámara frontal en espejo (el vídeo se graba sin espejo)</label>
+  </fieldset>
+  <fieldset class="group">
+    <legend>Cámara externa</legend>
+    <p class="help">Conecta la cámara antes de elegirla. Las cámaras IP o NDI se pueden usar a través de una cámara virtual (OBS Virtual Camera o NDI Webcam) en el ordenador.</p>
+    <div class="row">
+      <select id="camDevice" class="input" data-bind="camera.deviceId" aria-label="Cámara externa"></select>
+      <button class="btn" id="btnCamRefresh" type="button">Actualizar lista</button>
+    </div>
+  </fieldset>
+  <fieldset class="group">
+    <legend>En uso ahora</legend>
+    <dl class="kv" id="camInfo"><dt>Estado</dt><dd>Cámara apagada</dd></dl>
+  </fieldset>
+</section>
+
+<!-- ============================== AUDIO ============================== -->
+<section id="tab-audio" class="panel settings" role="tabpanel" aria-labelledby="t-audio" hidden>
+  <h1>Audio</h1>
+  <fieldset class="group">
+    <legend>Entrada</legend>
+    <div class="choice-list">
+      <label class="choice"><input type="radio" name="audMode" value="default" data-bind="audio.mode"><span><b>Interno</b><small>El micrófono del propio móvil, tablet u ordenador.</small></span></label>
+      <label class="choice"><input type="radio" name="audMode" value="device" data-bind="audio.mode"><span><b>Externo</b><small>Interfaz USB, micro de corbata, salida de la mesa de sonido…</small></span></label>
+      <label class="choice"><input type="radio" name="audMode" value="none" data-bind="audio.mode"><span><b>Sin audio</b><small>Solo imagen y órdenes OSC.</small></span></label>
+    </div>
+    <div class="row">
+      <select id="audDevice" class="input" data-bind="audio.deviceId" aria-label="Entrada de audio externa"></select>
+      <button class="btn" id="btnAudRefresh" type="button">Actualizar lista</button>
+    </div>
+  </fieldset>
+  <fieldset class="group">
+    <legend>Nivel</legend>
+    <div class="audio-meter audio-meter-big" aria-label="Nivel de audio">
+      <div class="meter"><div class="meter-fill" id="meterFill2"></div><div class="meter-peak" id="meterPeak2"></div></div>
+      <output id="meterDb2">—</output>
+    </div>
+    <label class="field"><span>Ganancia <output data-out="audio.gain" data-fmt="pct"></output></span>
+      <input type="range" min="0" max="4" step="0.05" data-bind="audio.gain" data-type="number"></label>
+    <label class="field"><span>Canales</span>
+      <select class="input" data-bind="audio.channels" data-type="number"><option value="2">Estéreo</option><option value="1">Mono</option></select></label>
+  </fieldset>
+  <fieldset class="group">
+    <legend>Procesado del navegador</legend>
+    <p class="help">Para grabar un espectáculo déjalos apagados: el sonido será más fiel. Enciéndelos solo para voz en sitios con ruido.</p>
+    <label class="check"><input type="checkbox" data-bind="audio.echoCancellation"> Cancelación de eco</label>
+    <label class="check"><input type="checkbox" data-bind="audio.noiseSuppression"> Supresión de ruido</label>
+    <label class="check"><input type="checkbox" data-bind="audio.autoGainControl"> Control automático de ganancia</label>
+  </fieldset>
+  <fieldset class="group">
+    <legend>Mezclar una segunda entrada</legend>
+    <p class="help">Útil en ordenador: por ejemplo, micro ambiente + salida de la mesa por una interfaz USB. Muchos móviles solo permiten una entrada a la vez.</p>
+    <select id="mixDevice" class="input" data-bind="audio.mixDeviceId" aria-label="Segunda entrada"></select>
+    <label class="field"><span>Ganancia de la segunda entrada <output data-out="audio.mixGain" data-fmt="pct"></output></span>
+      <input type="range" min="0" max="4" step="0.05" data-bind="audio.mixGain" data-type="number"></label>
+  </fieldset>
+  <fieldset class="group">
+    <legend>Escucha</legend>
+    <label class="check"><input type="checkbox" data-bind="audio.monitor"> Escuchar la entrada mientras grabo (usa auriculares para evitar acoples)</label>
+  </fieldset>
+</section>
+
+<!-- ============================== OSC ============================== -->
+<section id="tab-osc" class="panel settings" role="tabpanel" aria-labelledby="t-osc" hidden>
+  <h1>OSC</h1>
+  <fieldset class="group">
+    <legend>Puente OSC</legend>
+    <p class="help">El puente es un programa pequeño que corre en un ordenador o Raspberry Pi de la misma red que la MA3 o QLab. Recibe el OSC y se lo pasa a esta app.</p>
+    <div class="grid-3">
+      <label class="field"><span>IP del puente</span><input class="input input-mono" data-bind="osc.host" placeholder="192.168.1.50" inputmode="url" autocomplete="off" spellcheck="false"></label>
+      <label class="field"><span>Puerto ws</span><input class="input" type="number" min="1" max="65535" data-bind="osc.httpPort" data-type="number"></label>
+      <label class="field"><span>Puerto wss</span><input class="input" type="number" min="1" max="65535" data-bind="osc.httpsPort" data-type="number"></label>
+    </div>
+    <label class="field"><span>Tipo de conexión</span>
+      <select class="input" data-bind="osc.protocol">
+        <option value="auto">Automática</option>
+        <option value="ws">ws:// sin cifrar (Chrome, o app abierta desde el puente)</option>
+        <option value="wss">wss:// cifrada (Safari, Firefox, iPhone)</option>
+      </select></label>
+    <div class="row">
+      <button class="btn btn-primary" id="btnConnect" type="button">Conectar</button>
+      <a class="btn" id="btnCert" target="_blank" rel="noopener">Aceptar certificado</a>
+      <a class="btn btn-ghost" id="btnCA" target="_blank" rel="noopener">Descargar certificado CA</a>
+    </div>
+    <div class="status-box" id="bridgeStatus" data-state="off"><p>Sin conectar.</p></div>
+    <label class="check"><input type="checkbox" data-bind="osc.autoConnect"> Conectar al abrir la app</label>
+    <label class="check"><input type="checkbox" data-bind="osc.demo"> Modo demostración: órdenes simuladas de MA3 y QLab, sin puente</label>
+  </fieldset>
+
+  <fieldset class="group" id="offlineGroup">
+    <legend>Usar sin internet</legend>
+    <div class="status-box" id="offlineStatus" data-state="connecting"><p>Comprobando…</p></div>
+    <div class="row">
+      <button class="btn btn-primary" id="btnInstall" type="button" hidden>Instalar en este dispositivo</button>
+    </div>
+    <p class="help" id="offlineIos" hidden>En iPhone o iPad, desde Safari: toca Compartir (en iOS 26 está en el botón ··· junto a la dirección), elige Añadir a pantalla de inicio, deja activada la opción de abrir como app web y pulsa Añadir.</p>
+    <p class="help" id="offlineIosCert" hidden>Para que la app instalada en el iPhone conecte con el puente sin internet, instala una vez el certificado CA del puente (botón «Descargar certificado CA», más arriba) y actívalo en Ajustes → General → Información → Ajustes de confianza de certificados.</p>
+    <p class="help">Sin internet sigue haciendo falta una red local entre el móvil, el puente y las consolas: un router wifi sin conexión a internet o el punto de acceso del ordenador o de la Raspberry Pi. Si el móvil avisa de que esa wifi no tiene internet, elige mantener la conexión.</p>
+  </fieldset>
+
+  <fieldset class="group">
+    <legend>Fuentes OSC y marcas de agua</legend>
+    <p class="help">Cada fuente tiene su etiqueta, color y sitio en el vídeo. Una orden se asigna a la primera fuente que coincide en puerto, IP del emisor y prefijo de dirección.</p>
+    <div id="sourcesEditor" class="sources"></div>
+    <div class="row add-source">
+      <select id="sourcePreset" class="input" aria-label="Tipo de fuente">
+        <option value="ma3">grandMA3</option>
+        <option value="qlab">QLab</option>
+        <option value="eos">ETC Eos</option>
+        <option value="resolume">Resolume</option>
+        <option value="any">Cualquier otro (todos los puertos)</option>
+      </select>
+      <button class="btn" id="btnAddSource" type="button">Añadir fuente</button>
+    </div>
+  </fieldset>
+
+  <fieldset class="group">
+    <legend>Otras marcas</legend>
+    <div class="grid-2">
+      <label class="check"><input type="checkbox" data-bind="overlay.timecode"> Timecode de la grabación</label>
+      <select class="input" data-bind="overlay.tcPosition" data-options="positions" aria-label="Posición del timecode"></select>
+      <label class="check"><input type="checkbox" data-bind="overlay.clock"> Hora real</label>
+      <select class="input" data-bind="overlay.clockPosition" data-options="positions" aria-label="Posición de la hora"></select>
+      <label class="check"><input type="checkbox" data-bind="overlay.title"> Nombre del proyecto</label>
+      <select class="input" data-bind="overlay.titlePosition" data-options="positions" aria-label="Posición del nombre"></select>
+    </div>
+    <label class="field"><span>Tamaño general <output data-out="overlay.scale" data-fmt="pct"></output></span>
+      <input type="range" min="0.5" max="2" step="0.05" data-bind="overlay.scale" data-type="number"></label>
+    <label class="field"><span>Margen con el borde <output data-out="overlay.margin" data-fmt="pctv"></output></span>
+      <input type="range" min="0" max="12" step="0.5" data-bind="overlay.margin" data-type="number"></label>
+  </fieldset>
+
+  <fieldset class="group">
+    <legend>Registro</legend>
+    <label class="check"><input type="checkbox" data-bind="osc.keepUnmatched"> Guardar también las órdenes que no encajan en ninguna fuente (sin marca de agua)</label>
+    <label class="check"><input type="checkbox" data-bind="osc.logDuringPause"> Guardar las órdenes que llegan en pausa (quedan en el punto de pausa)</label>
+    <label class="field"><span>Ignorar direcciones que contengan</span>
+      <textarea class="input input-mono" rows="2" data-bind="osc.ignore" placeholder="/ping, /heartbeat, /Page1/Fader" spellcheck="false"></textarea></label>
+  </fieldset>
+</section>
+
+<!-- ============================== CALIDAD ============================== -->
+<section id="tab-calidad" class="panel settings" role="tabpanel" aria-labelledby="t-calidad" hidden>
+  <h1>Calidad de vídeo</h1>
+  <fieldset class="group">
+    <legend>Grabación</legend>
+    <div class="grid-2">
+      <label class="field"><span>Resolución</span>
+        <select class="input" data-bind="quality.resolution">
+          <option value="480">480p (SD)</option><option value="720">720p (HD)</option><option value="1080">1080p (Full HD)</option>
+          <option value="1440">1440p (2K)</option><option value="2160">2160p (4K)</option><option value="custom">Personalizada</option>
+        </select></label>
+      <label class="field"><span>Fotogramas por segundo</span>
+        <select class="input" data-bind="quality.fps" data-type="number">
+          <option value="24">24</option><option value="25">25 (PAL)</option><option value="30">30</option><option value="50">50</option><option value="60">60</option>
+        </select></label>
+    </div>
+    <div class="grid-2" id="customRes" hidden>
+      <label class="field"><span>Ancho (px)</span><input class="input" type="number" min="160" max="7680" step="2" data-bind="quality.customW" data-type="number"></label>
+      <label class="field"><span>Alto (px)</span><input class="input" type="number" min="120" max="4320" step="2" data-bind="quality.customH" data-type="number"></label>
+    </div>
+    <label class="field"><span>Formato de archivo</span><select class="input" id="recMime" data-bind="quality.mimeType"></select></label>
+    <label class="field"><span>Calidad de imagen <output data-out="quality.recBitrate" data-fmt="mbps"></output></span>
+      <input type="range" min="1" max="40" step="0.5" data-bind="quality.recBitrate" data-type="number"></label>
+    <label class="field"><span>Calidad de audio</span>
+      <select class="input" data-bind="quality.audioBitrate" data-type="number">
+        <option value="96">96 kbps</option><option value="128">128 kbps</option><option value="160">160 kbps</option><option value="192">192 kbps</option><option value="256">256 kbps</option><option value="320">320 kbps</option>
+      </select></label>
+    <p class="estimate" id="recEstimate"></p>
+    <p class="help">La cámara puede entregar menos de lo pedido: lo que da de verdad aparece en Cámara → En uso ahora. Gira el móvil antes de activar la cámara para grabar en horizontal.</p>
+  </fieldset>
+  <fieldset class="group">
+    <legend>Marcas en directo</legend>
+    <label class="check"><input type="checkbox" data-bind="quality.liveBurn"> Grabar también una copia con las marcas ya incrustadas</label>
+    <p class="help">Tendrás un vídeo con marcas nada más parar, sin renderizar. Gasta más batería y procesador, y las órdenes que edites después solo aparecen en el render final.</p>
+  </fieldset>
+</section>
+
+<!-- ============================== RENDER ============================== -->
+<section id="tab-render" class="panel settings" role="tabpanel" aria-labelledby="t-render" hidden>
+  <h1>Render final</h1>
+  <p class="lead">Crea el vídeo definitivo con las marcas de agua y las órdenes tal y como las hayas dejado en Revisión.</p>
+  <fieldset class="group">
+    <legend>Toma</legend>
+    <select class="input" id="renderTake" aria-label="Toma a renderizar"></select>
+  </fieldset>
+  <fieldset class="group">
+    <legend>Compresión</legend>
+    <label class="field"><span>Preajuste</span><select class="input" id="renderPreset" data-bind="render.preset"></select></label>
+    <div class="grid-2">
+      <label class="field"><span>Resolución</span>
+        <select class="input" data-bind="render.resolution">
+          <option value="source">Igual que la toma</option><option value="2160">2160p</option><option value="1440">1440p</option>
+          <option value="1080">1080p</option><option value="720">720p</option><option value="480">480p</option><option value="360">360p</option>
+        </select></label>
+      <label class="field"><span>Fotogramas por segundo</span>
+        <select class="input" data-bind="render.fps">
+          <option value="source">Igual que la toma</option><option value="24">24</option><option value="25">25</option><option value="30">30</option><option value="50">50</option><option value="60">60</option>
+        </select></label>
+    </div>
+    <label class="field"><span>Calidad de imagen <output data-out="render.videoBitrate" data-fmt="mbps"></output></span>
+      <input type="range" min="0.5" max="30" step="0.1" data-bind="render.videoBitrate" data-type="number"></label>
+    <div class="grid-2">
+      <label class="field"><span>Calidad de audio</span>
+        <select class="input" data-bind="render.audioBitrate" data-type="number">
+          <option value="96">96 kbps</option><option value="128">128 kbps</option><option value="160">160 kbps</option><option value="192">192 kbps</option><option value="256">256 kbps</option><option value="320">320 kbps</option>
+        </select></label>
+      <label class="field"><span>Formato</span><select class="input" id="renderMime" data-bind="render.mimeType"></select></label>
+    </div>
+    <p class="estimate" id="renderEstimate"></p>
+  </fieldset>
+  <fieldset class="group">
+    <legend>Marcas incluidas</legend>
+    <div id="renderSources" class="check-grid"></div>
+    <div class="check-grid">
+      <label class="check"><input type="checkbox" data-bind="overlay.timecode"> Timecode</label>
+      <label class="check"><input type="checkbox" data-bind="overlay.clock"> Hora real</label>
+      <label class="check"><input type="checkbox" data-bind="overlay.title"> Nombre del proyecto</label>
+    </div>
+    <p class="help">Colores, posiciones y tamaños se ajustan en la pestaña OSC.</p>
+  </fieldset>
+
+  <div class="render-box">
+    <div class="row">
+      <button class="btn btn-primary btn-big" id="btnRender" type="button">Renderizar vídeo final</button>
+      <button class="btn" id="btnRenderCancel" type="button" hidden>Cancelar</button>
+    </div>
+    <div class="progress" aria-hidden="true"><div class="progress-bar" id="renderBar"></div></div>
+    <p class="help" id="renderStatus">El render va en tiempo real: un vídeo de 10 minutos tarda unos 10 minutos. Mantén esta pestaña abierta y la pantalla encendida.</p>
+    <canvas class="render-preview" id="renderPreview" hidden></canvas>
+    <div class="render-result" id="renderResult" hidden>
+      <video id="renderVideo" controls playsinline></video>
+      <div class="row">
+        <button class="btn btn-primary" id="btnRenderDownload" type="button"><svg><use href="#i-down"/></svg>Descargar vídeo final</button>
+        <span class="help" id="renderInfo"></span>
+      </div>
+    </div>
+  </div>
+
+  <fieldset class="group">
+    <legend>Render rápido en ordenador (FFmpeg)</legend>
+    <p class="help">Más rápido que el render del navegador. Descarga el vídeo limpio y el archivo de marcas, ponlos en la misma carpeta y ejecuta este comando en esa carpeta.</p>
+    <pre class="cmd" id="ffmpegCmd"></pre>
+    <div class="row">
+      <button class="btn" id="btnCopyCmd" type="button">Copiar comando</button>
+      <button class="btn" id="btnDlClean" type="button"><svg><use href="#i-down"/></svg>Vídeo limpio</button>
+      <button class="btn" id="btnDlAss" type="button"><svg><use href="#i-down"/></svg>Marcas .ass</button>
+    </div>
+  </fieldset>
+</section>
+</main>
+
+<dialog class="dialog" id="shiftDialog">
+  <form method="dialog">
+    <h2>Ajustar sincronía</h2>
+    <p class="help">Mueve a la vez todas las órdenes de una fuente. Usa un número negativo si las marcas aparecen tarde respecto a la imagen.</p>
+    <label class="field"><span>Fuente</span><select id="shiftSource" class="input"></select></label>
+    <label class="field"><span>Desplazamiento (milisegundos)</span><input id="shiftMs" class="input" type="number" step="10" value="-100"></label>
+    <div class="dialog-actions">
+      <button value="cancel" class="btn">Cancelar</button>
+      <button value="ok" class="btn btn-primary">Aplicar</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog class="dialog" id="importDialog">
+  <form method="dialog">
+    <h2>Importar vídeo y registro</h2>
+    <p class="help">Para seguir editando en otro dispositivo: elige el vídeo y, si lo tienes, el proyecto .json exportado desde Revisión.</p>
+    <label class="field"><span>Vídeo</span><input type="file" id="importVideo" accept="video/*"></label>
+    <label class="field"><span>Registro (.json, opcional)</span><input type="file" id="importJson" accept=".json,application/json"></label>
+    <div class="dialog-actions">
+      <button value="cancel" class="btn">Cancelar</button>
+      <button value="ok" class="btn btn-primary">Importar</button>
+    </div>
+  </form>
+</dialog>
+
+<canvas id="burnCanvas" hidden></canvas>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>
