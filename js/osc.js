@@ -1,0 +1,331 @@
+// Cliente del puente OSC (WebSocket), sincronía de reloj, asignación a fuentes y modo demostración
+import { nowMs, isPrivateHost } from './util.js';
+import { store } from './store.js';
+
+export class OscClient extends EventTarget {
+  constructor() {
+    super();
+    this.ws = null;
+    this.status = 'off'; // off | connecting | on | error
+    this.statusText = '';
+    this.info = null;
+    this.ports = [];
+    this.url = null;
+    this.servedByBridge = false;
+    this.manualClose = true;
+    this.retry = 0;
+    this.offset = 0;
+    this.rtt = null;
+    this.samples = [];
+    this.lastError = '';
+    this.demoTimers = [];
+  }
+
+  emit(type, detail) {
+    this.dispatchEvent(new CustomEvent(type, { detail }));
+  }
+
+  setStatus(status, text = '') {
+    this.status = status;
+    this.statusText = text;
+    this.emit('status', { status, text });
+  }
+
+  /** ¿La app la está sirviendo el propio puente? (modo sin internet) */
+  async detectBridgeOrigin() {
+    // Solo tiene sentido en la red local (en GitHub Pages u otro hosting público no existe)
+    if (!isPrivateHost(location.hostname)) return false;
+    try {
+      const r = await fetch('/__bridge/info', { cache: 'no-store' });
+      if (r.ok) {
+        const j = await r.json();
+        if (j && j.name === 'LarrysPi OSC Bridge') {
+          this.servedByBridge = true;
+          this.info = j;
+        }
+      }
+    } catch { /* no es el puente */ }
+    return this.servedByBridge;
+  }
+
+  hostParts() {
+    const s = store.get('osc');
+    let host = String(s.host || '').trim().replace(/^\w+:\/\//, '').replace(/\/.*$/, '');
+    let port = null;
+    const m = host.match(/^([^\]]*):(\d+)$/);
+    if (m) { host = m[1]; port = Number(m[2]); }
+    if (!host && this.servedByBridge) host = location.hostname;
+    return { host, port };
+  }
+
+  /** Direcciones a probar, en orden, según la página y el protocolo elegido. */
+  candidates() {
+    const s = store.get('osc');
+    const pageSecure = location.protocol === 'https:';
+    const { host, port } = this.hostParts();
+    if (this.servedByBridge && host === location.hostname && !port) {
+      return [`${pageSecure ? 'wss' : 'ws'}://${location.host}/osc`];
+    }
+    if (!host) return [];
+    const h = host.includes(':') && !host.startsWith('[') ? `[${host}]` : host;
+    const ws = `ws://${h}:${port || s.httpPort}/osc`;
+    const wss = `wss://${h}:${port || s.httpsPort}/osc`;
+    if (s.protocol === 'ws') return [ws];
+    if (s.protocol === 'wss') return [wss];
+    if (!pageSecure) return [ws, wss];
+    // Desde https: Chrome permite ws:// a IP privadas tras el permiso de "red local"; si no, wss://
+    return isPrivateHost(host) ? [ws, wss] : [wss];
+  }
+
+  certUrl() {
+    const s = store.get('osc');
+    const { host } = this.hostParts();
+    if (!host) return null;
+    const h = host.includes(':') && !host.startsWith('[') ? `[${host}]` : host;
+    return `https://${h}:${s.httpsPort}/__bridge/cert-ok`;
+  }
+
+  caUrl() {
+    const s = store.get('osc');
+    const { host } = this.hostParts();
+    if (!host) return null;
+    return `http://${host}:${s.httpPort}/ca.crt`;
+  }
+
+  async connect() {
+    this.manualClose = false;
+    clearTimeout(this.retryTimer);
+    if (this.ws) return true;
+    const urls = this.candidates();
+    if (!urls.length) {
+      this.setStatus('off', 'Escribe la IP del ordenador donde corre el puente');
+      return false;
+    }
+    this.setStatus('connecting', 'Conectando…');
+    for (const url of urls) {
+      if (this.manualClose) return false;
+      const slow = url.startsWith('ws:') && location.protocol === 'https:';
+      if (await this.tryUrl(url, slow ? 15000 : 7000)) return true;
+    }
+    this.setStatus('error', this.lastError || 'No se pudo conectar con el puente');
+    this.scheduleReconnect();
+    return false;
+  }
+
+  tryUrl(url, timeout) {
+    return new Promise((resolve) => {
+      let ws;
+      try {
+        ws = new WebSocket(url);
+      } catch (e) {
+        this.lastError = e && e.name === 'SecurityError'
+          ? 'Este navegador bloquea ws:// desde una página https: usa wss (acepta el certificado)'
+          : String(e && e.message || e);
+        resolve(false);
+        return;
+      }
+      let done = false;
+      const finish = (ok, err) => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        if (err) this.lastError = err;
+        resolve(ok);
+      };
+      const timer = setTimeout(() => { try { ws.close(); } catch { /* nada */ } finish(false, 'El puente no responde (¿IP y puerto correctos? ¿misma red?)'); }, timeout);
+      ws.onopen = () => {
+        if (done) { ws.close(); return; }
+        finish(true);
+        this.attach(ws, url);
+      };
+      ws.onerror = () => finish(false, url.startsWith('wss')
+        ? 'No se pudo abrir wss: abre «Aceptar certificado» y vuelve a conectar'
+        : 'No hay respuesta del puente en ' + url.replace('/osc', ''));
+      ws.onclose = () => finish(false);
+    });
+  }
+
+  attach(ws, url) {
+    this.ws = ws;
+    this.url = url;
+    this.retry = 0;
+    ws.onmessage = (e) => this.onMessage(e.data);
+    ws.onerror = () => {};
+    ws.onclose = () => {
+      this.ws = null;
+      this.stopPing();
+      if (this.manualClose) this.setStatus('off', 'Desconectado');
+      else {
+        this.setStatus('error', 'Conexión perdida. Reintentando…');
+        this.scheduleReconnect();
+      }
+    };
+    this.send({ type: 'hello', client: 'LarrysPiVideoOSC', version: '1.0.0' });
+    this.sendPorts();
+    this.startPing();
+    this.setStatus('on', 'Conectado');
+    store.set('osc.lastOk', true, { silent: true });
+  }
+
+  scheduleReconnect() {
+    if (this.manualClose) return;
+    clearTimeout(this.retryTimer);
+    const delay = Math.min(10000, 1000 * 2 ** this.retry++);
+    this.retryTimer = setTimeout(() => this.connect(), delay);
+  }
+
+  disconnect() {
+    this.manualClose = true;
+    clearTimeout(this.retryTimer);
+    this.stopPing();
+    if (this.ws) { try { this.ws.close(1000); } catch { /* nada */ } }
+    this.ws = null;
+    this.setStatus('off', 'Desconectado');
+  }
+
+  send(obj) {
+    if (this.ws && this.ws.readyState === 1) this.ws.send(JSON.stringify(obj));
+  }
+
+  sendPorts() {
+    const ports = [...new Set(store.get('sources')
+      .filter((s) => s.enabled && Number(s.port) > 0)
+      .map((s) => Number(s.port)))];
+    this.send({ type: 'listen', ports });
+  }
+
+  selftest(port) {
+    this.send({ type: 'selftest', port: Number(port), address: '/larryspi/test', args: ['Prueba desde la app', port] });
+  }
+
+  /* ---- Sincronía de reloj tipo NTP: se queda con la muestra de menor ida y vuelta ---- */
+  startPing() {
+    this.samples = [];
+    let id = 0;
+    const tick = () => this.send({ type: 'ping', id: ++id, t0: nowMs() });
+    tick();
+    this.pingBurst = [setTimeout(tick, 250), setTimeout(tick, 600), setTimeout(tick, 1100)];
+    this.pingTimer = setInterval(tick, 4000);
+  }
+
+  stopPing() {
+    clearInterval(this.pingTimer);
+    (this.pingBurst || []).forEach(clearTimeout);
+  }
+
+  onPong(m) {
+    const t1 = nowMs();
+    const rtt = t1 - m.t0;
+    if (!(rtt >= 0 && rtt < 5000)) return;
+    this.samples.push({ rtt, off: m.ts - (m.t0 + t1) / 2 });
+    if (this.samples.length > 15) this.samples.shift();
+    const best = this.samples.reduce((a, b) => (a.rtt <= b.rtt ? a : b));
+    this.offset = best.off;
+    this.rtt = best.rtt;
+    this.emit('sync', { offset: this.offset, rtt: this.rtt });
+  }
+
+  onMessage(text) {
+    let m;
+    try { m = JSON.parse(text); } catch { return; }
+    switch (m.type) {
+      case 'info':
+        this.info = m;
+        if (m.listening) this.ports = m.listening;
+        this.emit('info', m);
+        break;
+      case 'ports':
+        this.ports = m.listening || [];
+        this.emit('ports', this.ports);
+        break;
+      case 'pong':
+        this.onPong(m);
+        break;
+      case 'osc': {
+        const arrival = nowMs();
+        let ts = arrival;
+        if (this.samples.length) {
+          const corrected = m.ts - this.offset; // hora de llegada al puente, en el reloj de este dispositivo
+          if (Math.abs(corrected - arrival) < 2000) ts = Math.min(corrected, arrival);
+        }
+        this.emit('osc', { ...m, ts, arrival });
+        break;
+      }
+      case 'raw':
+        this.emit('raw', m);
+        break;
+      case 'selftest':
+        this.emit('selftest', m);
+        break;
+      default:
+        break;
+    }
+  }
+
+  /* ---- Modo demostración: genera órdenes falsas sin puente ---- */
+  startDemo() {
+    this.stopDemo();
+    const srcs = store.get('sources').filter((s) => s.enabled);
+    const p1 = Number(srcs[0] && srcs[0].port) || 8000;
+    const p2 = Number(srcs[1] && srcs[1].port) || 8001;
+    let cue = 1;
+    let q = 1;
+    const ma3 = ['Go+ Exec 201', 'Goto Cue 12', 'Go+ Sequence 3', 'Off Exec 204', 'Fixture 1 Thru 12 At 75'];
+    const emit = (port, ip, address, args) => {
+      const ts = nowMs();
+      this.emit('osc', { type: 'osc', port, ip, from: `${ip}:5000`, proto: 'demo', ts, arrival: ts, address, args, demo: true });
+    };
+    this.demoTimers.push(setInterval(() => {
+      const cmd = cue % 4 === 0 ? ma3[cue % ma3.length] : `Go+ Sequence 1 Cue ${cue}`;
+      emit(p1, '192.168.1.10', '/gma3/cmd', [{ t: 's', v: cmd }]);
+      cue++;
+    }, 2900));
+    this.demoTimers.push(setInterval(() => {
+      emit(p2, '192.168.1.20', `/cue/${q}/start`, []);
+      q++;
+    }, 4100));
+    this.demoTimers.push(setTimeout(() => emit(p1, '192.168.1.10', '/gma3/cmd', [{ t: 's', v: 'Go+ Sequence 1 Cue 0.5' }]), 400));
+  }
+
+  stopDemo() {
+    this.demoTimers.forEach((t) => { clearInterval(t); clearTimeout(t); });
+    this.demoTimers = [];
+  }
+}
+
+/** Primera fuente que encaja con el mensaje (puerto, IP del emisor y prefijo), o null. */
+export function matchSource(msg, sources) {
+  for (const s of sources) {
+    if (!s.enabled) continue;
+    if (Number(s.port) > 0 && Number(s.port) !== Number(msg.port)) continue;
+    if (s.ipFilter && s.ipFilter.trim()) {
+      const ips = s.ipFilter.split(/[\s,;]+/).filter(Boolean);
+      const ok = ips.some((ip) => (ip.endsWith('*') ? String(msg.ip).startsWith(ip.slice(0, -1)) : msg.ip === ip));
+      if (!ok) continue;
+    }
+    if (s.prefix && s.prefix.trim()) {
+      const p = s.prefix.trim().startsWith('/') ? s.prefix.trim() : '/' + s.prefix.trim();
+      if (!String(msg.address).startsWith(p)) continue;
+    }
+    return s;
+  }
+  return null;
+}
+
+export function isIgnored(address, ignoreText) {
+  if (!ignoreText) return false;
+  const pats = String(ignoreText).split(/[\n,]+/).map((p) => p.trim()).filter(Boolean);
+  return pats.some((p) => String(address).includes(p));
+}
+
+/** Estado del permiso de red local de Chrome (si el navegador lo expone). */
+export async function localNetworkPermission() {
+  if (!navigator.permissions || !navigator.permissions.query) return 'unknown';
+  for (const name of ['local-network', 'local-network-access']) {
+    try {
+      const st = await navigator.permissions.query({ name });
+      return st.state;
+    } catch { /* nombre no soportado */ }
+  }
+  return 'unknown';
+}

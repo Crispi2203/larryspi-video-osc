@@ -1,0 +1,757 @@
+// Revisión: reproductor con marcas sincronizadas, lista de órdenes (Todas / por fuente), salto al instante exacto y edición
+import {
+  $, $$, el, fmtTime, fmtTC, formatArgs, parseArgsText, parseTime, escapeHtml, toast, confirmDialog,
+  promptDialog, download, fmtBytes, fmtDate, debounce, clamp, uid, extForMime,
+} from './util.js';
+import { store, effectiveSources } from './store.js';
+import { storage } from './storage.js';
+import { loadTakeBlob, wallClockAt } from './recorder.js';
+import { OverlayModel, drawOverlay } from './overlay.js';
+import { ensureFiniteDuration } from './webm-fix.js';
+import * as X from './exporters.js';
+
+const ROW_H = 60;
+const EDIT_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/></svg>';
+
+/** Lista virtual: solo pinta las filas visibles (miles de órdenes sin atascos). */
+class VirtualList {
+  constructor(container, rowH, render) {
+    this.c = container;
+    this.rowH = rowH;
+    this.render = render;
+    this.items = [];
+    this.pool = [];
+    this.spacer = el('div', { class: 'vl-spacer' });
+    this.empty = el('div', { class: 'list-empty' });
+    this.c.append(this.spacer, this.empty);
+    this.c.addEventListener('scroll', () => this.update(), { passive: true });
+    if ('ResizeObserver' in window) new ResizeObserver(() => this.update()).observe(this.c);
+  }
+
+  setItems(items, emptyText = '') {
+    this.items = items;
+    this.spacer.style.height = `${items.length * this.rowH}px`;
+    this.empty.textContent = emptyText;
+    this.empty.hidden = items.length > 0 || !emptyText;
+    this.update(true);
+  }
+
+  update(force = false) {
+    const top = this.c.scrollTop;
+    const h = this.c.clientHeight || 400;
+    const first = Math.max(0, Math.floor(top / this.rowH) - 4);
+    const last = Math.min(this.items.length, Math.ceil((top + h) / this.rowH) + 4);
+    while (this.pool.length < last - first) {
+      const r = el('div', { class: 'vl-row' });
+      this.spacer.append(r);
+      this.pool.push(r);
+    }
+    this.pool.forEach((row, i) => {
+      const idx = first + i;
+      if (idx < last) {
+        row.hidden = false;
+        row.style.transform = `translateY(${idx * this.rowH}px)`;
+        if (force || row._idx !== idx || row._item !== this.items[idx]) {
+          this.render(row, this.items[idx], idx);
+          row._idx = idx;
+          row._item = this.items[idx];
+        }
+      } else {
+        row.hidden = true;
+        row._idx = -1;
+      }
+    });
+  }
+
+  scrollToIndex(i) {
+    const target = i * this.rowH - this.c.clientHeight / 2 + this.rowH / 2;
+    this.c.scrollTop = Math.max(0, target);
+  }
+}
+
+export class Review extends EventTarget {
+  constructor() {
+    super();
+    this.takes = [];
+    this.take = null;
+    this.version = 'clean';
+    this.sources = [];
+    this.srcMap = new Map();
+    this.filter = 'all';
+    this.query = '';
+    this.filtered = [];
+    this.fps = 30;
+    this.duration = 0;
+    this.activeTakeId = null;
+    this.model = new OverlayModel();
+    this.video = $('#reviewVideo');
+    this.overlay = $('#reviewOverlay');
+    this.octx = this.overlay.getContext('2d');
+    this.timeline = $('#timeline');
+    this.tlCache = document.createElement('canvas');
+    this.list = new VirtualList($('#eventList'), ROW_H, (row, ev) => this.renderRow(row, ev));
+    this.currentId = null;
+    this.selectedId = null;
+    this.editing = null;
+    this.userScrollAt = 0;
+    this.persist = debounce(() => this.saveNow(), 500);
+    this.bind();
+  }
+
+  emit(type, detail) { this.dispatchEvent(new CustomEvent(type, { detail })); }
+
+  /* ------------------------------ Tomas ------------------------------ */
+  async refresh(selectId = null) {
+    this.takes = await storage.listTakes();
+    for (const t of this.takes) {
+      if (t.status === 'recording' && t.id !== this.activeTakeId) {
+        t.status = 'recovered';
+        t.name = `${t.name} (recuperada)`;
+        (t.events || []).sort((a, b) => a.t - b.t);
+        await storage.saveTake(t);
+      }
+    }
+    const usable = this.takes.filter((t) => t.id !== this.activeTakeId);
+    $('#reviewEmpty').hidden = usable.length > 0;
+    $('#review').hidden = usable.length === 0;
+    const sel = $('#takeSelect');
+    sel.replaceChildren(...usable.map((t) => el('option', { value: t.id },
+      `${t.name} (${fmtTime(t.duration || 0, 0)}, ${fmtDate(t.createdAt)})`)));
+    this.emit('takes', usable);
+    if (!usable.length) { this.take = null; return; }
+    const id = selectId && usable.some((t) => t.id === selectId) ? selectId
+      : this.take && usable.some((t) => t.id === this.take.id) ? this.take.id : usable[0].id;
+    sel.value = id;
+    if (!this.take || this.take.id !== id || selectId) await this.loadTake(id);
+  }
+
+  async loadTake(id, version = 'clean') {
+    const take = this.takes.find((t) => t.id === id) || (await storage.getTake(id));
+    if (!take) return;
+    this.closeEdit();
+    this.take = take;
+    take.events = take.events || [];
+    this.version = version;
+    this.fps = Number(take.fps) || 30;
+    this.refreshSources();
+    take.events.sort((a, b) => a.t - b.t);
+    this.filter = 'all';
+    this.renderVersions();
+    this.renderMeta();
+    this.rebuild();
+    await this.loadVideo();
+  }
+
+  refreshSources() {
+    if (!this.take) return;
+    this.sources = effectiveSources(this.take, store.get('sources'));
+    this.srcMap = new Map(this.sources.map((s) => [s.id, s]));
+  }
+
+  renderVersions() {
+    const t = this.take;
+    const opts = [el('option', { value: 'clean' }, 'Original (marcas editables)')];
+    if (t.hasLive) opts.push(el('option', { value: 'live' }, 'Con marcas en directo'));
+    if (t.hasRender) opts.push(el('option', { value: 'render' }, 'Render final'));
+    const sel = $('#versionSelect');
+    sel.replaceChildren(...opts);
+    sel.value = this.version;
+    sel.disabled = opts.length === 1;
+  }
+
+  renderMeta() {
+    const t = this.take;
+    const n = t.events.length;
+    const res = t.width && t.height ? `${t.width}×${t.height}` : '';
+    $('#takeMeta').replaceChildren(...[
+      ['Duración', fmtTime(t.duration || 0, 1)],
+      ['Imagen', [res, t.fps ? `${Math.round(t.fps)} fps` : ''].filter(Boolean).join(', ')],
+      ['Órdenes', String(n)],
+      ['Tamaño', t.size ? fmtBytes(t.size) : ''],
+    ].filter(([, v]) => v).map(([k, v]) => el('span', {}, `${k} `, el('b', {}, v))));
+  }
+
+  async loadVideo() {
+    const blob = await loadTakeBlob(this.take, this.version);
+    if (!blob) {
+      toast('No se encuentra el vídeo de esta toma en este dispositivo.', 'error');
+      return;
+    }
+    if (this.url) URL.revokeObjectURL(this.url);
+    this.url = URL.createObjectURL(blob);
+    const v = this.video;
+    v.src = this.url;
+    await new Promise((resolve) => {
+      const ok = () => { v.removeEventListener('error', bad); resolve(); };
+      const bad = () => { v.removeEventListener('loadedmetadata', ok); toast('Este navegador no puede reproducir el formato de esta toma. Prueba en Chrome o descarga el vídeo.', 'error', 7000); resolve(); };
+      v.addEventListener('loadedmetadata', ok, { once: true });
+      v.addEventListener('error', bad, { once: true });
+    });
+    await ensureFiniteDuration(v);
+    this.duration = Number.isFinite(v.duration) && v.duration > 0 ? v.duration : this.take.duration || 0;
+    const w = v.videoWidth || this.take.width || 1280;
+    const h = v.videoHeight || this.take.height || 720;
+    this.overlay.width = w;
+    this.overlay.height = h;
+    $('#player').style.setProperty('--ar', `${w} / ${h}`);
+    let changed = false;
+    if (!this.take.width) { this.take.width = w; this.take.height = h; changed = true; }
+    if (!this.take.duration && this.duration) { this.take.duration = this.duration; changed = true; }
+    if (changed) { this.renderMeta(); this.persist(); }
+    this.tlDirty = true;
+    this.drawFrame();
+  }
+
+  /* ------------------------------ Lista ------------------------------ */
+  rebuild() {
+    this.take.events.sort((a, b) => a.t - b.t);
+    this.model.setEvents(this.take.events, (e) => e.t);
+    this.renderFilterTabs();
+    this.applyFilter();
+    this.tlDirty = true;
+    this.drawTimeline();
+  }
+
+  sourceOf(ev) {
+    return ev.sourceId ? this.srcMap.get(ev.sourceId) : null;
+  }
+
+  renderFilterTabs() {
+    const counts = new Map();
+    let unassigned = 0;
+    for (const e of this.take.events) {
+      if (this.sourceOf(e)) counts.set(e.sourceId, (counts.get(e.sourceId) || 0) + 1);
+      else unassigned++;
+    }
+    const tabs = [{ id: 'all', label: 'Todas', n: this.take.events.length }];
+    for (const s of this.sources) {
+      const n = counts.get(s.id) || 0;
+      if (s.builtin && !n) continue;
+      tabs.push({ id: s.id, label: s.name, n, color: s.color });
+    }
+    if (unassigned) tabs.push({ id: 'none', label: 'Sin asignar', n: unassigned, color: '#55627A' });
+    if (!tabs.some((t) => t.id === this.filter)) this.filter = 'all';
+    $('#filterTabs').replaceChildren(...tabs.map((t) => el('button', {
+      type: 'button', role: 'tab', 'aria-selected': String(t.id === this.filter), dataset: { filter: t.id },
+      style: t.color ? { '--c': t.color } : null,
+    }, t.color ? el('span', { class: 'sw' }) : null, t.label, el('span', { class: 'n' }, String(t.n)))));
+  }
+
+  applyFilter() {
+    const q = this.query.trim().toLowerCase();
+    this.filtered = this.take.events.filter((e) => {
+      if (this.filter === 'none' && this.sourceOf(e)) return false;
+      if (this.filter !== 'all' && this.filter !== 'none' && e.sourceId !== this.filter) return false;
+      if (q) {
+        const hay = `${e.address} ${formatArgs(e.args)} ${e.note || ''} ${(this.sourceOf(e) || {}).name || ''}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+    const empty = this.take.events.length
+      ? 'Ninguna orden coincide con el filtro.'
+      : 'Esta toma no tiene órdenes. Usa «Añadir orden» para marcar momentos a mano.';
+    this.list.setItems(this.filtered, empty);
+    this.updateCurrent(this.video.currentTime || 0, true);
+  }
+
+  renderRow(row, ev) {
+    const s = this.sourceOf(ev);
+    row.className = 'vl-row'
+      + (ev.id === this.currentId ? ' is-current' : '')
+      + (ev.id === this.selectedId ? ' is-selected' : '');
+    row.style.setProperty('--c', s ? s.color : '#55627A');
+    const flags = [ev.edited ? 'editada' : '', ev.manual ? 'manual' : '', ev.paused ? 'en pausa' : ''].filter(Boolean).join(', ');
+    const chip = s
+      ? `<span class="chip" style="--c:${escapeHtml(s.color)};--tc:${escapeHtml(s.textColor || '#000')}">${escapeHtml(s.name)}</span>`
+      : '<span class="chip chip-none">Sin asignar</span>';
+    const args = formatArgs(ev.args);
+    row.innerHTML = `
+      <button class="ev-main" type="button" data-id="${ev.id}" title="Ir a ${fmtTime(ev.t)}">
+        <span class="ev-line1"><span class="ev-time">${fmtTime(ev.t)}</span>${chip}${flags ? `<span class="ev-flag">${flags}</span>` : ''}</span>
+        <span class="ev-text">${escapeHtml(ev.address)}${args ? ` <span class="args">${escapeHtml(args)}</span>` : ''}${ev.note ? ` <span class="args">// ${escapeHtml(ev.note)}</span>` : ''}</span>
+      </button>
+      <button class="ev-edit" type="button" data-edit="${ev.id}" aria-label="Editar orden de ${fmtTime(ev.t)}">${EDIT_ICON}</button>`;
+  }
+
+  findEvent(id) {
+    return this.take ? this.take.events.find((e) => e.id === id) : null;
+  }
+
+  /** Índice de la última orden filtrada con t ≤ tiempo */
+  indexAt(t) {
+    let lo = 0;
+    let hi = this.filtered.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (this.filtered[mid].t <= t + 0.0005) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo - 1;
+  }
+
+  updateCurrent(t, force = false) {
+    const idx = this.indexAt(t);
+    const id = idx >= 0 ? this.filtered[idx].id : null;
+    if (id === this.currentId && !force) return;
+    this.currentId = id;
+    this.list.update(true);
+    if (idx >= 0 && store.get('review.autoScroll') && performance.now() - this.userScrollAt > 2500 && !this.video.paused) {
+      this.list.scrollToIndex(idx);
+    }
+  }
+
+  /* ------------------------------ Reproducción ------------------------------ */
+  seekTo(t) {
+    const pre = Number(store.get('review.preroll')) || 0;
+    // +1 ms para caer dentro del fotograma de la orden y que su marca ya se vea
+    this.video.currentTime = clamp(t - pre + 0.001, 0, this.duration || t + 1);
+  }
+
+  togglePlay() {
+    if (this.video.paused) this.video.play().catch(() => {});
+    else this.video.pause();
+  }
+
+  step(sec) { this.video.pause(); this.video.currentTime = clamp(this.video.currentTime + sec, 0, this.duration || 1e9); }
+
+  frame(n) { this.step(n / this.fps); }
+
+  jumpEvent(dir) {
+    if (!this.filtered.length) return;
+    const t = this.video.currentTime;
+    let idx = this.indexAt(t);
+    if (dir > 0) idx = Math.min(this.filtered.length - 1, idx + 1);
+    else {
+      if (idx >= 0 && Math.abs(this.filtered[idx].t - t) < 0.01) idx--;
+      idx = Math.max(0, idx);
+    }
+    const ev = this.filtered[idx];
+    this.selectedId = ev.id;
+    this.video.pause();
+    this.seekTo(ev.t);
+    this.list.scrollToIndex(idx);
+  }
+
+  drawFrame() {
+    if (!this.take) return;
+    const v = this.video;
+    const t = v.currentTime || 0;
+    const c = this.overlay;
+    this.octx.clearRect(0, 0, c.width, c.height);
+    if (this.version === 'clean' && store.get('review.showOverlay')) {
+      const ov = store.get('overlay');
+      drawOverlay(this.octx, c.width, c.height, {
+        time: t, model: this.model, sources: this.sources, overlay: ov, fps: this.fps,
+        exclude: new Set(store.get('render.exclude') || []),
+        timecode: ov.timecode, clock: ov.clock, clockMs: (tt) => wallClockAt(this.take, tt),
+        showTitle: ov.title, title: this.take.project || store.get('project.name'),
+        timeLabel: (at) => fmtTime(at, 2),
+      });
+    }
+    $('#reviewTc').textContent = fmtTC(t, this.fps);
+    this.updateCurrent(t);
+    this.drawTimeline();
+  }
+
+  loop() {
+    this.drawFrame();
+    if (!this.video.paused && !this.video.ended) this.raf = requestAnimationFrame(() => this.loop());
+  }
+
+  /* ------------------------------ Línea de tiempo ------------------------------ */
+  drawTimeline() {
+    const cv = this.timeline;
+    if (!this.take || !cv.clientWidth) return;
+    const dpr = window.devicePixelRatio || 1;
+    const W = Math.round(cv.clientWidth * dpr);
+    const H = Math.round(cv.clientHeight * dpr);
+    if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; this.tlDirty = true; }
+    const dur = this.duration || this.take.duration || 1;
+    if (this.tlDirty) {
+      this.tlDirty = false;
+      const cache = this.tlCache;
+      cache.width = W;
+      cache.height = H;
+      const g = cache.getContext('2d');
+      g.clearRect(0, 0, W, H);
+      const lanes = this.sources.filter((s) => this.take.events.some((e) => e.sourceId === s.id));
+      const hasNone = this.take.events.some((e) => !this.sourceOf(e));
+      const laneCount = Math.max(1, lanes.length + (hasNone ? 1 : 0));
+      const pad = 5 * dpr;
+      const laneH = (H - pad * 2) / laneCount;
+      const laneOf = new Map(lanes.map((s, i) => [s.id, i]));
+      for (const e of this.take.events) {
+        const s = this.sourceOf(e);
+        const lane = s ? laneOf.get(s.id) : lanes.length;
+        const x = Math.round((e.t / dur) * W);
+        g.fillStyle = s ? s.color : '#55627A';
+        g.fillRect(x, pad + lane * laneH + 1, Math.max(1, Math.round(dpr * 1.5)), Math.max(2, laneH - 2));
+      }
+    }
+    const ctx = cv.getContext('2d');
+    ctx.clearRect(0, 0, W, H);
+    ctx.drawImage(this.tlCache, 0, 0);
+    const x = Math.round(((this.video.currentTime || 0) / dur) * W);
+    ctx.fillStyle = '#EDE6D6';
+    ctx.fillRect(x - dpr, 0, 2 * dpr, H);
+  }
+
+  /* ------------------------------ Edición ------------------------------ */
+  openEdit(ev, isNew = false) {
+    this.editing = ev;
+    this.editIsNew = isNew;
+    this.selectedId = ev.id;
+    this.video.pause();
+    this.seekTo(ev.t);
+    const sel = $('#editSource');
+    sel.replaceChildren(
+      ...this.sources.map((s) => el('option', { value: s.id }, s.name)),
+      el('option', { value: '' }, 'Sin asignar (sin marca)'));
+    sel.value = ev.sourceId && this.srcMap.has(ev.sourceId) ? ev.sourceId : '';
+    $('#editTime').value = fmtTime(ev.t, 3);
+    $('#editAddress').value = ev.address || '';
+    $('#editArgs').value = formatArgs(ev.args || []);
+    $('#editNote').value = ev.note || '';
+    $('#editFlag').textContent = isNew ? 'Nueva' : ev.edited ? 'Editada' : '';
+    const orig = $('#editOriginal');
+    if (ev.original) {
+      orig.hidden = false;
+      const os = this.srcMap.get(ev.original.sourceId);
+      orig.textContent = `Original: ${fmtTime(ev.original.t)}  ${os ? os.name + '  ' : ''}${ev.original.address} ${formatArgs(ev.original.args)}`;
+    } else orig.hidden = true;
+    $('#editRestore').hidden = !ev.original;
+    $('#editDelete').hidden = isNew;
+    $('#editDuplicate').hidden = isNew;
+    this.updateEditTc();
+    $('#listView').hidden = true;
+    $('#editView').hidden = false;
+    $('#editAddress').focus({ preventScroll: true });
+  }
+
+  updateEditTc() {
+    const t = parseTime($('#editTime').value, this.fps);
+    $('#editTc').textContent = Number.isFinite(t) ? `Timecode ${fmtTC(t, this.fps)}  (fotograma ${Math.floor(t * this.fps + 1e-6)})` : 'Formato de tiempo no válido. Usa mm:ss.mmm';
+  }
+
+  nudge(kind) {
+    let t = parseTime($('#editTime').value, this.fps);
+    if (!Number.isFinite(t)) t = this.video.currentTime;
+    const d = kind === 'frame' ? 1 / this.fps : kind === '-frame' ? -1 / this.fps : Number(kind);
+    t = clamp(t + d, 0, this.duration || t + 1);
+    $('#editTime').value = fmtTime(t, 3);
+    this.updateEditTc();
+    this.video.pause();
+    this.seekTo(t);
+  }
+
+  closeEdit() {
+    this.editing = null;
+    $('#editView').hidden = true;
+    $('#listView').hidden = false;
+  }
+
+  saveEdit() {
+    const ev = this.editing;
+    if (!ev) return;
+    const t = parseTime($('#editTime').value, this.fps);
+    if (!Number.isFinite(t) || t < 0) { toast('Revisa el momento: usa el formato mm:ss.mmm', 'error'); return; }
+    const address = $('#editAddress').value.trim() || '/';
+    if (!address.startsWith('/')) { toast('La dirección OSC debe empezar por /', 'error'); return; }
+    const next = {
+      t: clamp(t, 0, this.duration || t),
+      sourceId: $('#editSource').value || null,
+      address,
+      args: parseArgsText($('#editArgs').value),
+    };
+    const note = $('#editNote').value.trim();
+    const changed = next.t !== ev.t || next.sourceId !== ev.sourceId || next.address !== ev.address
+      || JSON.stringify(next.args) !== JSON.stringify(ev.args || []);
+    if (!this.editIsNew && changed && !ev.original) {
+      ev.original = { t: ev.t, sourceId: ev.sourceId, address: ev.address, args: ev.args };
+    }
+    Object.assign(ev, next);
+    if (note) ev.note = note; else delete ev.note;
+    if (!this.editIsNew && changed) ev.edited = true;
+    if (this.editIsNew) this.take.events.push(ev);
+    this.closeEdit();
+    this.rebuild();
+    this.renderMeta();
+    this.persist();
+    this.seekTo(ev.t);
+    const idx = this.filtered.indexOf(ev);
+    if (idx >= 0) this.list.scrollToIndex(idx);
+    toast(this.editIsNew ? 'Orden añadida' : changed ? 'Orden actualizada' : 'Sin cambios', 'ok', 2200);
+  }
+
+  deleteEditing() {
+    const ev = this.editing;
+    if (!ev) return;
+    const i = this.take.events.indexOf(ev);
+    if (i >= 0) this.take.events.splice(i, 1);
+    this.closeEdit();
+    this.rebuild();
+    this.renderMeta();
+    this.persist();
+    toast('Orden eliminada', 'info', 6000, {
+      label: 'Deshacer',
+      fn: () => { this.take.events.push(ev); this.rebuild(); this.renderMeta(); this.persist(); },
+    });
+  }
+
+  restoreEditing() {
+    const ev = this.editing;
+    if (!ev || !ev.original) return;
+    Object.assign(ev, ev.original);
+    delete ev.original;
+    delete ev.edited;
+    this.closeEdit();
+    this.rebuild();
+    this.persist();
+    this.seekTo(ev.t);
+    toast('Orden restaurada a como llegó', 'ok', 2200);
+  }
+
+  duplicateEditing() {
+    const ev = this.editing;
+    if (!ev) return;
+    const copy = { ...JSON.parse(JSON.stringify(ev)), id: uid(), manual: true };
+    delete copy.original;
+    delete copy.edited;
+    this.closeEdit();
+    this.openEdit(copy, true);
+  }
+
+  addEventNow() {
+    if (!this.take) return;
+    const pick = this.filter !== 'all' && this.filter !== 'none' ? this.filter
+      : (this.sources.find((s) => !s.builtin) || this.sources[0] || {}).id;
+    const ev = { id: uid(), t: this.video.currentTime || 0, sourceId: pick || null, address: '/marca', args: [], manual: true, wall: null };
+    this.openEdit(ev, true);
+  }
+
+  editCurrent() {
+    const ev = this.findEvent(this.selectedId) || this.findEvent(this.currentId);
+    if (ev) this.openEdit(ev);
+  }
+
+  async saveNow() {
+    if (!this.take) return;
+    this.take.updatedAt = Date.now();
+    try { await storage.saveTake(this.take); } catch (err) { toast('No se pudo guardar: ' + err.message, 'error'); }
+    this.emit('changed', this.take);
+  }
+
+  /* ------------------------------ Acciones de toma ------------------------------ */
+  async download() {
+    const blob = await loadTakeBlob(this.take, this.version);
+    if (!blob) return;
+    const suffix = this.version === 'live' ? '_marcas_directo' : this.version === 'render' ? '_final' : '';
+    download(blob, `${X.baseName(this.take)}${suffix}.${extForMime(blob.type)}`);
+  }
+
+  exportAs(kind) {
+    const t = this.take;
+    const name = X.baseName(t);
+    const exclude = new Set(store.get('render.exclude') || []);
+    const ov = store.get('overlay');
+    const map = {
+      json: () => [X.toProjectJSON(t, this.sources), 'application/json', 'json'],
+      csv: () => [X.toCSV(t, this.sources), 'text/csv', 'csv'],
+      srt: () => [X.toSRT(t, this.sources, exclude), 'application/x-subrip', 'srt'],
+      vtt: () => [X.toVTT(t, this.sources, exclude), 'text/vtt', 'vtt'],
+      ass: () => [X.toASS(t, this.sources, { exclude, width: this.overlay.width, height: this.overlay.height, overlay: ov, timecode: ov.timecode, fps: this.fps }), 'text/plain', 'ass'],
+    };
+    const [text, type, ext] = map[kind]();
+    download(new Blob([text], { type: `${type};charset=utf-8` }), `${name}_ordenes.${ext}`);
+  }
+
+  async rename() {
+    const name = await promptDialog('Nombre de la toma', this.take.name);
+    if (name === null || !name.trim()) return;
+    this.take.name = name.trim();
+    await this.saveNow();
+    await this.refresh(this.take.id);
+  }
+
+  async remove() {
+    const ok = await confirmDialog(`¿Eliminar «${this.take.name}» de este dispositivo? Se borran el vídeo y sus órdenes. Descárgalos antes si los necesitas.`, { ok: 'Eliminar', danger: true });
+    if (!ok) return;
+    await storage.deleteTake(this.take);
+    this.take = null;
+    this.video.removeAttribute('src');
+    this.video.load();
+    await this.refresh();
+    toast('Toma eliminada', 'ok');
+  }
+
+  async shift(sourceId, ms) {
+    let n = 0;
+    for (const e of this.take.events) {
+      if (sourceId === 'all' || e.sourceId === sourceId) {
+        if (!e.original) e.original = { t: e.t, sourceId: e.sourceId, address: e.address, args: e.args };
+        e.t = Math.max(0, e.t + ms / 1000);
+        e.edited = true;
+        n++;
+      }
+    }
+    this.rebuild();
+    this.persist();
+    this.drawFrame();
+    toast(`${n} órdenes movidas ${ms > 0 ? '+' : ''}${ms} ms`, 'ok');
+  }
+
+  async importFiles(videoFile, jsonFile) {
+    let meta = null;
+    if (jsonFile) {
+      try { meta = JSON.parse(await jsonFile.text()); } catch { toast('El archivo .json no es un proyecto válido.', 'error'); return; }
+    }
+    const mt = (meta && meta.take) || {};
+    const take = {
+      id: uid(),
+      name: mt.name || videoFile.name.replace(/\.[^.]+$/, ''),
+      project: mt.project || store.get('project.name'),
+      createdAt: Date.now(),
+      status: 'done',
+      imported: true,
+      mimeType: videoFile.type || mt.mimeType || 'video/mp4',
+      hasLive: false,
+      width: mt.width || 0,
+      height: mt.height || 0,
+      fps: mt.fps || 30,
+      duration: mt.duration || 0,
+      size: videoFile.size,
+      events: ((meta && meta.events) || []).map((e) => ({ ...e, id: e.id || uid() })),
+      sources: (meta && meta.sources) || store.get('sources'),
+      segments: mt.segments || [],
+      startedAtWall: mt.startedAtWall || null,
+    };
+    await storage.saveTake(take);
+    await storage.putBlob(take.id, 'clean', videoFile);
+    await this.refresh(take.id);
+    toast(`Importada «${take.name}» con ${take.events.length} órdenes`, 'ok');
+  }
+
+  /* ------------------------------ Eventos de la interfaz ------------------------------ */
+  bind() {
+    const v = this.video;
+    v.addEventListener('play', () => { $('#playIcon').setAttribute('href', '#i-pause'); this.loop(); });
+    v.addEventListener('pause', () => { $('#playIcon').setAttribute('href', '#i-play'); this.drawFrame(); });
+    ['seeked', 'timeupdate', 'loadeddata'].forEach((ev) => v.addEventListener(ev, () => { if (v.paused) this.drawFrame(); }));
+
+    $('#takeSelect').addEventListener('change', (e) => this.loadTake(e.target.value));
+    $('#versionSelect').addEventListener('change', (e) => { this.version = e.target.value; this.loadVideo(); });
+    $('#btnPlay').addEventListener('click', () => this.togglePlay());
+    $$('[data-step]').forEach((b) => b.addEventListener('click', () => this.step(Number(b.dataset.step))));
+    $$('[data-frame]').forEach((b) => b.addEventListener('click', () => this.frame(Number(b.dataset.frame))));
+    $('#rate').addEventListener('change', (e) => { v.playbackRate = Number(e.target.value); });
+
+    // Línea de tiempo: tocar o arrastrar para saltar
+    const tl = this.timeline;
+    const seekFromPointer = (e) => {
+      const r = tl.getBoundingClientRect();
+      const p = clamp((e.clientX - r.left) / r.width, 0, 1);
+      v.currentTime = p * (this.duration || 0);
+    };
+    tl.addEventListener('pointerdown', (e) => { tl.setPointerCapture(e.pointerId); this.scrubbing = true; seekFromPointer(e); });
+    tl.addEventListener('pointermove', (e) => { if (this.scrubbing) seekFromPointer(e); });
+    tl.addEventListener('pointerup', () => { this.scrubbing = false; });
+    window.addEventListener('resize', debounce(() => { this.tlDirty = true; this.drawTimeline(); }, 150));
+
+    // Filtros y búsqueda
+    $('#filterTabs').addEventListener('click', (e) => {
+      const b = e.target.closest('button[data-filter]');
+      if (!b) return;
+      this.filter = b.dataset.filter;
+      $$('#filterTabs button').forEach((x) => x.setAttribute('aria-selected', String(x === b)));
+      this.applyFilter();
+    });
+    $('#eventSearch').addEventListener('input', debounce((e) => { this.query = e.target.value; this.applyFilter(); }, 150));
+
+    // Lista: clic = saltar al instante; lápiz = editar
+    const listEl = $('#eventList');
+    ['wheel', 'touchstart', 'pointerdown'].forEach((t) => listEl.addEventListener(t, () => { this.userScrollAt = performance.now(); }, { passive: true }));
+    listEl.addEventListener('click', (e) => {
+      const edit = e.target.closest('[data-edit]');
+      if (edit) { const ev = this.findEvent(edit.dataset.edit); if (ev) this.openEdit(ev); return; }
+      const main = e.target.closest('[data-id]');
+      if (main) {
+        const ev = this.findEvent(main.dataset.id);
+        if (!ev) return;
+        this.selectedId = ev.id;
+        this.seekTo(ev.t);
+        this.list.update(true);
+      }
+    });
+
+    $('#btnAddEvent').addEventListener('click', () => this.addEventNow());
+    $('#btnShift').addEventListener('click', () => {
+      const sel = $('#shiftSource');
+      sel.replaceChildren(el('option', { value: 'all' }, 'Todas las fuentes'), ...this.sources.map((s) => el('option', { value: s.id }, s.name)));
+      if (this.filter !== 'all' && this.filter !== 'none') sel.value = this.filter;
+      const dlg = $('#shiftDialog');
+      dlg.returnValue = '';
+      dlg.showModal();
+      dlg.addEventListener('close', () => {
+        const ms = Number($('#shiftMs').value);
+        if (dlg.returnValue === 'ok' && ms) this.shift(sel.value, ms);
+      }, { once: true });
+    });
+
+    // Formulario de edición
+    $('#editView').addEventListener('submit', (e) => { e.preventDefault(); this.saveEdit(); });
+    $('#editCancel').addEventListener('click', () => this.closeEdit());
+    $('#editDelete').addEventListener('click', () => this.deleteEditing());
+    $('#editRestore').addEventListener('click', () => this.restoreEditing());
+    $('#editDuplicate').addEventListener('click', () => this.duplicateEditing());
+    $('#editUseNow').addEventListener('click', () => { $('#editTime').value = fmtTime(v.currentTime, 3); this.updateEditTc(); });
+    $('#editTime').addEventListener('input', () => this.updateEditTc());
+    $('#editTime').addEventListener('change', () => { const t = parseTime($('#editTime').value, this.fps); if (Number.isFinite(t)) this.seekTo(t); });
+    $$('[data-nudge]').forEach((b) => b.addEventListener('click', () => this.nudge(b.dataset.nudge)));
+
+    // Acciones de toma
+    $('#btnTakeDownload').addEventListener('click', () => this.download());
+    $$('[data-export]').forEach((b) => b.addEventListener('click', () => { b.closest('details').open = false; this.exportAs(b.dataset.export); }));
+    $('#btnTakeRename').addEventListener('click', () => this.rename());
+    $('#btnTakeDelete').addEventListener('click', () => this.remove());
+    const openImport = () => {
+      const dlg = $('#importDialog');
+      dlg.returnValue = '';
+      dlg.showModal();
+      dlg.addEventListener('close', () => {
+        const vf = $('#importVideo').files[0];
+        const jf = $('#importJson').files[0];
+        if (dlg.returnValue === 'ok') {
+          if (vf) this.importFiles(vf, jf);
+          else toast('Elige al menos el archivo de vídeo.', 'warn');
+        }
+        $('#importVideo').value = '';
+        $('#importJson').value = '';
+      }, { once: true });
+    };
+    $('#btnImport').addEventListener('click', openImport);
+    $('#btnImportEmpty').addEventListener('click', openImport);
+
+    store.on('sources', () => { if (this.take) { this.refreshSources(); this.rebuild(); this.drawFrame(); } });
+    store.on('overlay', () => this.drawFrame());
+    store.on('render.exclude', () => this.drawFrame());
+    store.on('review.showOverlay', () => this.drawFrame());
+  }
+
+  /** Atajos de teclado (solo con la pestaña Revisión visible) */
+  onKey(e) {
+    if (!this.take || !$('#editView').hidden) return false;
+    switch (e.key) {
+      case ' ': case 'k': this.togglePlay(); return true;
+      case 'ArrowLeft': if (e.shiftKey) this.step(-1); else this.frame(-1); return true;
+      case 'ArrowRight': if (e.shiftKey) this.step(1); else this.frame(1); return true;
+      case 'ArrowUp': this.jumpEvent(-1); return true;
+      case 'ArrowDown': this.jumpEvent(1); return true;
+      case 'j': this.step(-5); return true;
+      case 'l': this.step(5); return true;
+      case 'e': this.editCurrent(); return true;
+      case 'n': this.addEventNow(); return true;
+      default: return false;
+    }
+  }
+}

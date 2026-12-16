@@ -1,0 +1,150 @@
+// Ajustes persistentes (localStorage) con notificación de cambios
+import { uid, contrastText } from './util.js';
+
+const KEY = 'larryspi-videoosc-settings-v1';
+
+export const POSITIONS = {
+  'top-left': 'Arriba izquierda',
+  'top-center': 'Arriba centro',
+  'top-right': 'Arriba derecha',
+  'middle-left': 'Centro izquierda',
+  'middle-right': 'Centro derecha',
+  'bottom-left': 'Abajo izquierda',
+  'bottom-center': 'Abajo centro',
+  'bottom-right': 'Abajo derecha',
+};
+
+export const SOURCE_PRESETS = {
+  ma3: { name: 'MA3', color: '#FFC233', port: 8000, position: 'top-left', format: 'args' },
+  qlab: { name: 'QLab', color: '#5CC8FF', port: 8001, position: 'top-right', format: 'full' },
+  eos: { name: 'Eos', color: '#B48CFF', port: 8002, position: 'middle-left', format: 'full' },
+  resolume: { name: 'Resolume', color: '#FF7AB6', port: 8003, position: 'middle-right', format: 'full' },
+  any: { name: 'Otros', color: '#8F9BB0', port: '', position: 'bottom-left', format: 'full' },
+};
+
+/** Fuente fija para las marcas manuales (botón Marca); no participa en la asignación de OSC. */
+export const MANUAL_SOURCE = {
+  id: 'manual', name: 'Marca', color: '#EDE6D6', textColor: '#14110A', enabled: true, port: '', ipFilter: '', prefix: '',
+  position: 'top-center', format: 'args', size: 1, opacity: 0.9, duration: 3, maxLines: 1, showTime: false, offsetMs: 0, builtin: true,
+};
+
+/** Fuentes para revisar/renderizar una toma: estilo actual si la fuente sigue existiendo, si no la copia guardada. */
+export function effectiveSources(take, current) {
+  const cur = new Map((current || []).map((s) => [s.id, s]));
+  const out = [];
+  for (const s of (take && take.sources) || []) out.push({ ...s, ...(cur.get(s.id) || {}), enabled: true });
+  for (const s of cur.values()) if (!out.some((x) => x.id === s.id)) out.push({ ...s, enabled: true });
+  out.push({ ...MANUAL_SOURCE });
+  return out;
+}
+
+export function newSource(preset = 'any', overrides = {}) {
+  const p = SOURCE_PRESETS[preset] || SOURCE_PRESETS.any;
+  return {
+    id: uid(),
+    name: p.name,
+    color: p.color,
+    textColor: contrastText(p.color),
+    enabled: true,
+    port: p.port,
+    ipFilter: '',
+    prefix: '',
+    position: p.position,
+    format: p.format,
+    size: 1,
+    opacity: 0.9,
+    duration: 4,
+    maxLines: 3,
+    showTime: false,
+    offsetMs: 0,
+    ...overrides,
+  };
+}
+
+export function defaults() {
+  return {
+    version: 1,
+    project: { name: 'Mi show' },
+    camera: { mode: 'environment', deviceId: '', mirrorFront: true },
+    audio: {
+      mode: 'default', deviceId: '', mixDeviceId: '', mixGain: 1,
+      echoCancellation: false, noiseSuppression: false, autoGainControl: false,
+      channels: 2, gain: 1, monitor: false,
+    },
+    quality: { resolution: '1080', customW: 1920, customH: 1080, fps: 30, recBitrate: 8, audioBitrate: 160, mimeType: 'auto', liveBurn: false },
+    osc: {
+      host: '', httpPort: 8080, httpsPort: 8443, protocol: 'auto', autoConnect: true,
+      keepUnmatched: true, logDuringPause: true, ignore: '', demo: false, lastOk: false,
+    },
+    sources: [newSource('ma3'), newSource('qlab')],
+    overlay: { timecode: true, tcPosition: 'bottom-right', clock: false, clockPosition: 'bottom-right', title: false, titlePosition: 'bottom-left', scale: 1, margin: 3 },
+    render: {
+      preset: 'alta', resolution: '1080', fps: 'source', videoBitrate: 10, audioBitrate: 192, mimeType: 'auto',
+      exclude: [], timecode: true, clock: false, title: false,
+    },
+    review: { preroll: 0, autoScroll: true, showOverlay: true },
+  };
+}
+
+function merge(base, saved) {
+  if (Array.isArray(base)) return Array.isArray(saved) ? saved : base;
+  if (base && typeof base === 'object') {
+    const out = { ...base };
+    for (const k of Object.keys(saved || {})) {
+      out[k] = k in base ? merge(base[k], saved[k]) : saved[k];
+    }
+    return out;
+  }
+  return saved === undefined ? base : saved;
+}
+
+class Store extends EventTarget {
+  constructor() {
+    super();
+    let saved = null;
+    try { saved = JSON.parse(localStorage.getItem(KEY) || 'null'); } catch { saved = null; }
+    this.s = saved ? merge(defaults(), saved) : defaults();
+    this.s.sources = (this.s.sources || []).map((src) => ({ ...newSource('any'), ...src }));
+  }
+
+  get(path) {
+    return path.split('.').reduce((o, k) => (o == null ? o : o[k]), this.s);
+  }
+
+  set(path, value, { silent = false } = {}) {
+    const keys = path.split('.');
+    let o = this.s;
+    for (let i = 0; i < keys.length - 1; i++) {
+      if (o[keys[i]] == null) o[keys[i]] = {};
+      o = o[keys[i]];
+    }
+    o[keys[keys.length - 1]] = value;
+    this.save();
+    if (!silent) this.dispatchEvent(new CustomEvent('change', { detail: { path, value } }));
+  }
+
+  /** Notifica un cambio hecho directamente sobre el objeto (p. ej. arrays). */
+  touch(path) {
+    this.save();
+    this.dispatchEvent(new CustomEvent('change', { detail: { path, value: this.get(path) } }));
+  }
+
+  save() {
+    try { localStorage.setItem(KEY, JSON.stringify(this.s)); } catch { /* sin espacio o modo privado */ }
+  }
+
+  reset() {
+    this.s = defaults();
+    this.save();
+    this.dispatchEvent(new CustomEvent('change', { detail: { path: '*', value: null } }));
+  }
+
+  on(prefix, fn) {
+    this.addEventListener('change', (e) => {
+      const p = e.detail.path;
+      if (p === '*' || p === prefix || p.startsWith(prefix + '.') || prefix.startsWith(p + '.')) fn(e.detail);
+    });
+  }
+}
+
+export const store = new Store();
