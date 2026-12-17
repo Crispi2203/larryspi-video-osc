@@ -1,0 +1,25 @@
+# Servicio systemd para arrancar el puente automáticamente (Raspberry Pi / Linux).
+#
+# 1) Copia la carpeta del proyecto a /home/pi/LarrysPiVideoOSC
+# 2) sudo cp larryspi-osc-bridge.service /etc/systemd/system/
+# 3) sudo systemctl daemon-reload && sudo systemctl enable --now larryspi-osc-bridge
+# 4) Ver el estado:  systemctl status larryspi-osc-bridge   ·   logs: journalctl -u larryspi-osc-bridge -f
+#
+# Ajusta User y las rutas si tu usuario no es "pi".
+
+[Unit]
+Description=LarrysPi OSC Bridge (OSC -> WebSocket para LarrysPiVideoOSC)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=pi
+WorkingDirectory=/home/pi/LarrysPiVideoOSC/bridge
+ExecStart=/usr/bin/env node bridge.js --osc 8000,8001 --quiet
+Restart=always
+RestartSec=3
+Environment=NODE_ENV=production
+
+[Install]
+WantedBy=multi-user.target
