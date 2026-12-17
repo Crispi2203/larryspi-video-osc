@@ -1,5 +1,6 @@
 // Utilidades comunes de LarrysPiVideoOSC
 import { t, locale } from './i18n.js';
+import { isNative, nativeSave } from './native.js';
 
 export const $ = (sel, root = document) => root.querySelector(sel);
 export const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
@@ -105,6 +106,14 @@ export function debounce(fn, ms) {
 }
 
 export function download(blob, name) {
+  if (isNative) {
+    // Dins de l'APK: es desa a Baixades/LarrysPiVideoOSC
+    if (blob.size > 20 * 1024 * 1024) toast(t('native.saving', { name }), 'info', 4000);
+    nativeSave(blob, name)
+      .then(() => toast(t('native.saved', { name }), 'ok', 6000))
+      .catch((err) => toast(t('native.saveFail', { msg: err && err.message ? err.message : String(err) }), 'error', 8000));
+    return;
+  }
   const url = URL.createObjectURL(blob);
   const a = el('a', { href: url, download: name });
   document.body.append(a);

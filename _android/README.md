@@ -1,0 +1,27 @@
+# LarrysPiVideoOSC para Android (APK)
+
+La misma app web dentro de una app de Android. El móvil recibe el OSC por UDP directamente: no hace falta el puente.
+
+## Cómo se compila
+
+No hace falta instalar nada en el ordenador. GitHub lo compila solo con el archivo `apk.yml`, que va en `.github/workflows/apk.yml` del repositorio:
+
+1. Copia la carpeta web (`index.html`, `css`, `js`, `icons`, `manifest.webmanifest`) dentro del APK.
+2. Compila con Gradle y firma con `larryspi-release.p12`. La contraseña sale del secreto `ANDROID_KEYSTORE_PASSWORD` del repositorio.
+3. Publica `LarrysPiVideoOSC.apk` en la página Releases del repositorio, en la versión «apk».
+
+Cada vez que subes una versión nueva de la app web, el APK se vuelve a compilar con ella.
+
+## Archivos
+
+| Archivo | Qué hace |
+|---|---|
+| `app/src/main/java/.../MainActivity.java` | Abre la app web, da permisos de cámara y micrófono y elige archivos |
+| `app/src/main/java/.../OscReceiver.java` | Escucha OSC por UDP en los puertos que pide la app |
+| `app/src/main/java/.../FileSaver.java` | Guarda vídeos y registros en Descargas/LarrysPiVideoOSC |
+| `larryspi-release.p12` | Clave de firma (cifrada; la contraseña solo está en el secreto de GitHub) |
+| `apk.yml` | Copia del flujo de GitHub Actions |
+
+Guarda la contraseña de la clave en un sitio seguro. Si se pierde, los APK nuevos no se podrán instalar encima de los antiguos y habrá que desinstalar la app (se perderían las tomas guardadas en el móvil).
+
+Para compilar a mano con Android Studio, copia antes la app web a `app/src/main/assets/www/`.

@@ -2,6 +2,7 @@
 import { nowMs, isPrivateHost } from './util.js';
 import { store } from './store.js';
 import { t, getLang } from './i18n.js';
+import { isNative, NativeSocket } from './native.js';
 
 /** Missatge traduïble: 'clau', {key, params} o {raw: 'text'} */
 export function msgText(m) {
@@ -44,6 +45,7 @@ export class OscClient extends EventTarget {
 
   /** ¿La app la está sirviendo el propio puente? (modo sin internet) */
   async detectBridgeOrigin() {
+    if (isNative) return false;
     // Solo tiene sentido en la red local (en GitHub Pages u otro hosting público no existe)
     if (!isPrivateHost(location.hostname)) return false;
     try {
@@ -107,6 +109,11 @@ export class OscClient extends EventTarget {
     this.manualClose = false;
     clearTimeout(this.retryTimer);
     if (this.ws) return true;
+    if (isNative) {
+      // App d'Android: el mateix mòbil obre els ports UDP, sense pont
+      this.attach(new NativeSocket(), 'native');
+      return true;
+    }
     const urls = this.candidates();
     if (!urls.length) {
       this.setStatus('off', 'osc.err.noHost');
@@ -171,7 +178,7 @@ export class OscClient extends EventTarget {
         this.scheduleReconnect();
       }
     };
-    this.send({ type: 'hello', client: 'LarrysPiVideoOSC', version: '1.2.0' });
+    this.send({ type: 'hello', client: 'LarrysPiVideoOSC', version: '1.3.0' });
     this.sendPorts();
     this.startPing();
     this.setStatus('on', 'osc.st.connected');

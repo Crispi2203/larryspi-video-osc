@@ -1,0 +1,329 @@
+package com.larryspi.videoosc;
+
+import android.Manifest;
+import android.app.Activity;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.graphics.Color;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.view.View;
+import android.view.WindowInsets;
+import android.view.WindowManager;
+import android.webkit.JavascriptInterface;
+import android.webkit.PermissionRequest;
+import android.webkit.ValueCallback;
+import android.webkit.WebChromeClient;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import android.widget.FrameLayout;
+
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+
+/**
+ * LarrysPiVideoOSC per a Android: la mateixa app web (assets/www) dins d'un WebView,
+ * amb recepció OSC per UDP al propi mòbil (sense pont) i desat de fitxers a Baixades.
+ */
+public class MainActivity extends Activity {
+    static final String HOST = "appassets.androidplatform.net";
+    static final String START_URL = "https://" + HOST + "/www/index.html";
+    private static final int REQ_MEDIA = 1;
+    private static final int REQ_FILE = 2;
+
+    private WebView web;
+    private OscReceiver osc;
+    private FileSaver saver;
+    private PermissionRequest pendingPermission;
+    private ValueCallback<Uri[]> fileCallback;
+
+    @Override
+    protected void onCreate(Bundle state) {
+        super.onCreate(state);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+
+        FrameLayout root = new FrameLayout(this);
+        root.setBackgroundColor(0xFF111111);
+        web = new WebView(this);
+        web.setBackgroundColor(0xFF0A0A0A);
+        root.addView(web, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        setContentView(root);
+        edgeToEdge(root);
+
+        WebSettings s = web.getSettings();
+        s.setJavaScriptEnabled(true);
+        s.setDomStorageEnabled(true);
+        s.setDatabaseEnabled(true);
+        s.setMediaPlaybackRequiresUserGesture(false);
+        s.setAllowFileAccess(false);
+        s.setCacheMode(WebSettings.LOAD_NO_CACHE);
+
+        osc = new OscReceiver(this, web);
+        saver = new FileSaver(this);
+        web.addJavascriptInterface(new NativeBridge(), "LarrysPiNative");
+        web.setWebViewClient(new AssetClient());
+        web.setWebChromeClient(new Chrome());
+        web.loadUrl(START_URL);
+    }
+
+    /** Dibuixa sota les barres del sistema i deixa el contingut just entre elles. */
+    private void edgeToEdge(View root) {
+        if (Build.VERSION.SDK_INT >= 30) {
+            getWindow().setDecorFitsSystemWindows(false);
+        } else {
+            root.setSystemUiVisibility(View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                    | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                    | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
+        }
+        getWindow().setStatusBarColor(Color.TRANSPARENT);
+        getWindow().setNavigationBarColor(Color.TRANSPARENT);
+        root.setOnApplyWindowInsetsListener((v, insets) -> {
+            int left;
+            int top;
+            int right;
+            int bottom;
+            if (Build.VERSION.SDK_INT >= 30) {
+                android.graphics.Insets i = insets.getInsets(WindowInsets.Type.systemBars()
+                        | WindowInsets.Type.displayCutout() | WindowInsets.Type.ime());
+                left = i.left;
+                top = i.top;
+                right = i.right;
+                bottom = i.bottom;
+            } else {
+                left = insets.getSystemWindowInsetLeft();
+                top = insets.getSystemWindowInsetTop();
+                right = insets.getSystemWindowInsetRight();
+                bottom = insets.getSystemWindowInsetBottom();
+            }
+            v.setPadding(left, top, right, bottom);
+            return insets;
+        });
+    }
+
+    /* ------------------------------ Fitxers de l'app ------------------------------ */
+
+    private WebResourceResponse asset(String path) {
+        Map<String, String> headers = new HashMap<>();
+        headers.put("Cache-Control", "no-cache");
+        if (path == null || path.isEmpty() || "/".equals(path)) path = "/www/index.html";
+        String p = path.startsWith("/") ? path.substring(1) : path;
+        if (p.endsWith("/")) p += "index.html";
+        if (p.contains("..")) return notFound(headers);
+        try {
+            InputStream in = getAssets().open(p);
+            String mime = mimeOf(p);
+            boolean text = mime.startsWith("text/") || mime.endsWith("json") || mime.endsWith("+xml");
+            return new WebResourceResponse(mime, text ? "utf-8" : null, 200, "OK", headers, in);
+        } catch (IOException e) {
+            return notFound(headers);
+        }
+    }
+
+    private static WebResourceResponse notFound(Map<String, String> headers) {
+        return new WebResourceResponse("text/plain", "utf-8", 404, "Not Found", headers,
+                new ByteArrayInputStream(new byte[0]));
+    }
+
+    private static String mimeOf(String path) {
+        String n = path.toLowerCase(Locale.ROOT);
+        if (n.endsWith(".html")) return "text/html";
+        if (n.endsWith(".js") || n.endsWith(".mjs")) return "text/javascript";
+        if (n.endsWith(".css")) return "text/css";
+        if (n.endsWith(".json")) return "application/json";
+        if (n.endsWith(".webmanifest")) return "application/manifest+json";
+        if (n.endsWith(".svg")) return "image/svg+xml";
+        if (n.endsWith(".png")) return "image/png";
+        if (n.endsWith(".jpg") || n.endsWith(".jpeg")) return "image/jpeg";
+        if (n.endsWith(".ico")) return "image/x-icon";
+        if (n.endsWith(".woff2")) return "font/woff2";
+        return "application/octet-stream";
+    }
+
+    private final class AssetClient extends WebViewClient {
+        @Override
+        public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+            Uri u = request.getUrl();
+            if (!HOST.equals(u.getHost())) return null;
+            return asset(u.getPath());
+        }
+
+        @Override
+        public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+            Uri u = request.getUrl();
+            if (HOST.equals(u.getHost())) return false;
+            // Enllaços externs: al navegador
+            try {
+                startActivity(new Intent(Intent.ACTION_VIEW, u));
+            } catch (Exception ignored) {
+                // cap app pot obrir-lo
+            }
+            return true;
+        }
+    }
+
+    /* ------------------------------ Càmera, micròfon i fitxers ------------------------------ */
+
+    private final class Chrome extends WebChromeClient {
+        @Override
+        public void onPermissionRequest(final PermissionRequest request) {
+            runOnUiThread(() -> handleMediaPermission(request));
+        }
+
+        @Override
+        public void onPermissionRequestCanceled(PermissionRequest request) {
+            if (pendingPermission == request) pendingPermission = null;
+        }
+
+        @Override
+        public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback, FileChooserParams params) {
+            if (fileCallback != null) fileCallback.onReceiveValue(null);
+            fileCallback = callback;
+            try {
+                startActivityForResult(params.createIntent(), REQ_FILE);
+                return true;
+            } catch (Exception e) {
+                fileCallback = null;
+                return false;
+            }
+        }
+    }
+
+    private boolean granted(String permission) {
+        return checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    private void handleMediaPermission(PermissionRequest request) {
+        List<String> needed = new ArrayList<>();
+        for (String r : request.getResources()) {
+            if (PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(r) && !granted(Manifest.permission.CAMERA)) {
+                needed.add(Manifest.permission.CAMERA);
+            }
+            if (PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(r) && !granted(Manifest.permission.RECORD_AUDIO)) {
+                needed.add(Manifest.permission.RECORD_AUDIO);
+            }
+        }
+        if (needed.isEmpty()) {
+            grantAllowed(request);
+            return;
+        }
+        if (pendingPermission != null) pendingPermission.deny();
+        pendingPermission = request;
+        requestPermissions(needed.toArray(new String[0]), REQ_MEDIA);
+    }
+
+    private void grantAllowed(PermissionRequest request) {
+        List<String> ok = new ArrayList<>();
+        for (String r : request.getResources()) {
+            if (PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(r) && granted(Manifest.permission.CAMERA)) {
+                ok.add(r);
+            } else if (PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(r) && granted(Manifest.permission.RECORD_AUDIO)) {
+                ok.add(r);
+            }
+        }
+        if (ok.isEmpty()) request.deny();
+        else request.grant(ok.toArray(new String[0]));
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
+        super.onRequestPermissionsResult(code, permissions, results);
+        if (code != REQ_MEDIA || pendingPermission == null) return;
+        PermissionRequest request = pendingPermission;
+        pendingPermission = null;
+        grantAllowed(request);
+    }
+
+    @Override
+    protected void onActivityResult(int code, int result, Intent data) {
+        if (code == REQ_FILE) {
+            if (fileCallback != null) {
+                fileCallback.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(result, data));
+            }
+            fileCallback = null;
+            return;
+        }
+        super.onActivityResult(code, result, data);
+    }
+
+    /* ------------------------------ Cicle de vida ------------------------------ */
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        web.onResume();
+    }
+
+    @Override
+    protected void onPause() {
+        web.onPause();
+        super.onPause();
+    }
+
+    @Override
+    protected void onDestroy() {
+        osc.closeAll();
+        web.destroy();
+        super.onDestroy();
+    }
+
+    @Override
+    public void onBackPressed() {
+        // No es tanca per error enmig d'una gravació: l'app queda en segon pla
+        moveTaskToBack(true);
+    }
+
+    /* ------------------------------ Pont JavaScript ------------------------------ */
+
+    private final class NativeBridge {
+        @JavascriptInterface
+        public String info() {
+            return osc.info();
+        }
+
+        @JavascriptInterface
+        public double now() {
+            return osc.now();
+        }
+
+        @JavascriptInterface
+        public String listen(String portsJson) {
+            return osc.listen(portsJson);
+        }
+
+        @JavascriptInterface
+        public String sendUdp(String host, int port, String base64) {
+            return osc.sendUdp(host, port, base64);
+        }
+
+        @JavascriptInterface
+        public String saveStart(String name, String mime) {
+            return saver.start(name, mime);
+        }
+
+        @JavascriptInterface
+        public boolean saveChunk(String id, String base64) {
+            return saver.chunk(id, base64);
+        }
+
+        @JavascriptInterface
+        public String saveEnd(String id) {
+            return saver.end(id);
+        }
+
+        @JavascriptInterface
+        public void saveAbort(String id) {
+            saver.abort(id);
+        }
+    }
+}

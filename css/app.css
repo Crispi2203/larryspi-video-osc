@@ -60,6 +60,10 @@ h2 { font-size: 15px; line-height: 1.25; letter-spacing: 0.08em; }
 p { margin: 0; }
 a { color: var(--y); }
 :focus-visible { outline: 2px solid var(--y); outline-offset: 2px; }
+/* App d'Android (APK): sense pont, sense instal·lació web */
+.native-only { display: none; }
+.native .native-only { display: block; }
+.native .web-only { display: none !important; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 
 /* ================= Capçalera, franja i pestanyes ================= */

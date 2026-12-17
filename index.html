@@ -296,30 +296,31 @@
 <section id="tab-osc" class="panel settings" role="tabpanel" aria-labelledby="t-osc" hidden>
   <h1>OSC</h1>
   <fieldset class="group">
-    <legend data-i18n="osc.bridge">Pont OSC</legend>
-    <p class="help" data-i18n="osc.bridgeHelp"></p>
-    <div class="grid-3">
+    <legend data-i18n="osc.bridge" data-i18n-native="native.legend">Pont OSC</legend>
+    <p class="help web-only" data-i18n="osc.bridgeHelp"></p>
+    <p class="help native-only" data-i18n="native.oscHelp"></p>
+    <div class="grid-3 web-only">
       <label class="field"><span data-i18n="osc.ip">IP del pont</span><input class="input input-mono" data-bind="osc.host" placeholder="192.168.1.50" inputmode="url" autocomplete="off" spellcheck="false"></label>
       <label class="field"><span data-i18n="osc.wsPort">Port ws</span><input class="input" type="number" min="1" max="65535" data-bind="osc.httpPort" data-type="number"></label>
       <label class="field"><span data-i18n="osc.wssPort">Port wss</span><input class="input" type="number" min="1" max="65535" data-bind="osc.httpsPort" data-type="number"></label>
     </div>
-    <label class="field"><span data-i18n="osc.protocol">Tipus de connexió</span>
+    <label class="field web-only"><span data-i18n="osc.protocol">Tipus de connexió</span>
       <select class="input" data-bind="osc.protocol">
         <option value="auto" data-i18n="osc.p.auto">Automàtica</option>
         <option value="ws" data-i18n="osc.p.ws"></option>
         <option value="wss" data-i18n="osc.p.wss"></option>
       </select></label>
-    <div class="row">
+    <div class="row web-only">
       <button class="btn btn-primary" id="btnConnect" type="button">Connecta</button>
       <a class="btn" id="btnCert" target="_blank" rel="noopener" data-i18n="osc.cert">Accepta el certificat</a>
       <a class="btn btn-ghost" id="btnCA" target="_blank" rel="noopener" data-i18n="osc.ca">Descarrega el certificat CA</a>
     </div>
     <div class="status-box" id="bridgeStatus" data-state="off"></div>
-    <label class="check"><input type="checkbox" data-bind="osc.autoConnect"><span data-i18n="osc.autoConnect"></span></label>
+    <label class="check web-only"><input type="checkbox" data-bind="osc.autoConnect"><span data-i18n="osc.autoConnect"></span></label>
     <label class="check"><input type="checkbox" data-bind="osc.demo"><span data-i18n="osc.demo"></span></label>
   </fieldset>
 
-  <fieldset class="group" id="offlineGroup">
+  <fieldset class="group web-only" id="offlineGroup">
     <legend data-i18n="off.title">Fes-la servir sense internet</legend>
     <div class="status-box" id="offlineStatus" data-state="connecting"></div>
     <div class="row">

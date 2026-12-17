@@ -13,6 +13,7 @@ import { TakeRecorder, supportedMimes, mimeLabel, recorderSupported, loadTakeBlo
 import { Review } from './review.js';
 import { renderVideo, RENDER_PRESETS, outputSize, estimateSize } from './render.js';
 import * as X from './exporters.js';
+import { isNative } from './native.js';
 
 const osc = new OscClient();
 const media = new Media();
@@ -27,7 +28,7 @@ let markerN = 0;
 let peak = { db: -Infinity, at: 0 };
 const counts = new Map();
 const bindings = [];
-let lastOscAt = 0;
+let lastOscAt = -Infinity;
 let rxTimer = null;
 let stageHint = null; // () => text, per poder-lo traduir de nou
 let renderMsg = { key: 'r.idle' }; // text de l'estat del render
@@ -275,7 +276,7 @@ function updateLinkUi() {
   const rx = performance.now() - lastOscAt < 2500;
   const state = st === 'on' ? (rx ? 'rx' : 'on') : demo && st !== 'connecting' ? 'demo' : st;
   pill.dataset.state = state;
-  const label = t({ rx: 'link.rx', on: 'link.on', connecting: 'link.connecting', demo: 'link.demo', error: 'link.error' }[state] || 'link.off');
+  const label = t({ rx: 'link.rx', on: isNative ? 'link.listening' : 'link.on', connecting: 'link.connecting', demo: 'link.demo', error: 'link.error' }[state] || 'link.off');
   $('#linkStatusText').textContent = label;
   pill.setAttribute('aria-label', label);
   pill.title = label;
@@ -284,7 +285,14 @@ function updateLinkUi() {
   const box = $('#bridgeStatus');
   box.dataset.state = st;
   const lines = [];
-  if (st === 'on') {
+  if (st === 'on' && isNative) {
+    const i = osc.info || {};
+    lines.push(el('p', {}, el('b', {}, t('native.receiving'))));
+    const ips = (i.ips || []).map((a) => `${a.address} (${a.iface})`).join(', ');
+    lines.push(ips ? el('p', {}, t('osc.st.sendTo'), el('span', { class: 'ips' }, ips)) : el('p', { class: 'help' }, t('native.noIp')));
+    const ports = store.get('sources').filter((s) => s.enabled && Number(s.port) > 0).map((s) => `${s.name} → ${s.port}`).join(', ');
+    if (ports) lines.push(el('p', {}, t('osc.st.ports', { list: ports })));
+  } else if (st === 'on') {
     const i = osc.info || {};
     lines.push(el('p', {}, el('b', {}, t('osc.st.connected')), t('osc.st.to', { url: osc.url.replace('/osc', '') }), i.version ? t('osc.st.version', { v: i.version }) : ''));
     const ips = (i.ips || []).map((a) => `${a.address} (${a.iface})`).join(', ');
@@ -315,6 +323,7 @@ function updateLinkUi() {
 }
 
 async function maybeAutoConnect() {
+  if (isNative) { osc.connect(); return; }
   if (!store.get('osc.autoConnect')) return;
   const { host } = osc.hostParts();
   if (!host) return;
@@ -562,7 +571,7 @@ async function updateStorageLine() {
   const line = $('#storageLine');
   if (storage.memoryOnly) { line.textContent = t('storage.private'); return; }
   const est = await storage.estimate();
-  const offline = offlineState === 'ready' || offlineState === 'bridge' ? t('storage.offline') : '';
+  const offline = offlineState === 'ready' || offlineState === 'bridge' || offlineState === 'native' ? t('storage.offline') : '';
   if (est && est.quota) {
     const free = est.quota - (est.usage || 0);
     line.textContent = t('storage.free', { free: fmtBytes(free) }) + offline;
@@ -957,6 +966,7 @@ const isStandalone = () => matchMedia('(display-mode: standalone)').matches || n
 const isIOS = () => /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 
 function updateOfflineUi() {
+  if (offlineState === 'native') { updateStorageLine(); return; }
   const box = $('#offlineStatus');
   const standalone = isStandalone();
   const msg = {
@@ -984,6 +994,8 @@ async function promptInstall() {
 }
 
 async function setupOffline() {
+  // L'APK ja porta l'app a dins: no cal service worker
+  if (isNative) { offlineState = 'native'; updateOfflineUi(); return; }
   window.addEventListener('beforeinstallprompt', (e) => {
     e.preventDefault();
     installEvt = e;
@@ -1037,6 +1049,7 @@ function trackHeadHeight() {
 }
 
 async function init() {
+  if (isNative) document.documentElement.classList.add('native');
   applyI18n();
   $$('.lang [data-lang]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.lang === getLang())));
   trackHeadHeight();

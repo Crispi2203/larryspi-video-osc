@@ -24,6 +24,7 @@ const S = {
   'link.demo': ['Mode demostració', 'Modo demostración'],
   'link.error': ['Pont sense connexió', 'Puente sin conexión'],
   'link.off': ['Pont desconnectat', 'Puente sin conectar'],
+  'link.listening': ['Escoltant OSC', 'Escuchando OSC'],
 
   // Botons generals
   'btn.ok': ["D'acord", 'Aceptar'],
@@ -115,6 +116,15 @@ const S = {
   'media.NotReadableError': ['La càmera o el micròfon els fa servir una altra aplicació.', 'La cámara o el micrófono están en uso por otra aplicación.'],
   'media.OverconstrainedError': ['La càmera no admet la qualitat demanada. Prova una resolució més baixa a Qualitat.', 'La cámara no admite la calidad pedida. Prueba una resolución menor en Calidad.'],
   'media.SecurityError': ["El navegador bloqueja la càmera: la pàgina s'ha d'obrir per https (o localhost).", 'El navegador bloquea la cámara: la página debe abrirse por https (o localhost).'],
+
+  // App d'Android
+  'native.legend': ['Recepció OSC', 'Recepción OSC'],
+  'native.oscHelp': ["Aquesta app rep l'OSC directament en aquest mòbil: no cal cap pont. Configura la MA3 o QLab perquè enviïn a la IP i el port que surten a sota.", 'Esta app recibe el OSC directamente en este móvil: no hace falta ningún puente. Configura la MA3 o QLab para que envíen a la IP y el puerto que aparecen debajo.'],
+  'native.receiving': ['Rebent OSC directament en aquest mòbil', 'Recibiendo OSC directamente en este móvil'],
+  'native.noIp': ['Connecta el mòbil a la wifi del show per veure la seva IP.', 'Conecta el móvil a la wifi del show para ver su IP.'],
+  'native.saving': ['Desant {name}…', 'Guardando {name}…'],
+  'native.saved': ['Desat a Baixades/LarrysPiVideoOSC: {name}', 'Guardado en Descargas/LarrysPiVideoOSC: {name}'],
+  'native.saveFail': ["No s'ha pogut desar el fitxer: {msg}", 'No se pudo guardar el archivo: {msg}'],
 
   // Revisió
   'rev.emptyTitle': ['Encara no hi ha preses', 'Todavía no hay tomas'],
@@ -500,7 +510,8 @@ export function tn(key, n, params = {}) {
 /** Aplica els textos als elements amb data-i18n (text), data-i18n-ph, data-i18n-aria i data-i18n-title. */
 export function applyI18n(root = document) {
   document.documentElement.lang = lang;
-  root.querySelectorAll('[data-i18n]').forEach((el) => { el.textContent = t(el.dataset.i18n); });
+  const nativeApp = document.documentElement.classList.contains('native');
+  root.querySelectorAll('[data-i18n]').forEach((el) => { el.textContent = t((nativeApp && el.dataset.i18nNative) || el.dataset.i18n); });
   root.querySelectorAll('[data-i18n-ph]').forEach((el) => el.setAttribute('placeholder', t(el.dataset.i18nPh)));
   root.querySelectorAll('[data-i18n-aria]').forEach((el) => el.setAttribute('aria-label', t(el.dataset.i18nAria)));
   root.querySelectorAll('[data-i18n-title]').forEach((el) => el.setAttribute('title', t(el.dataset.i18nTitle)));
