@@ -52,8 +52,18 @@ node bridge.js --bind 10.0.0.20    # escuchar OSC solo en esa interfaz
 node bridge.js --http-port 8080 --https-port 8443
 node bridge.js --verbose           # muestra cada orden recibida
 node bridge.js --no-tcp            # solo UDP
+node bridge.js --save-dir E:\Videos    # guarda los vídeos que envía la app en otra carpeta (por ejemplo, un USB)
 node bridge.js --help
 ```
+
+## Guardar los vídeos en este ordenador
+
+La app puede enviar al puente el vídeo de una toma o el render final (pestaña **Guardar**, destino «Ordenador del puente»). El puente los guarda en `Vídeos/LarrysPiVideoOSC` del usuario (en Mac, `Películas/LarrysPiVideoOSC`) y nunca sobrescribe: si el nombre ya existe, añade «(2)». La ventana del puente muestra la carpeta.
+
+- `--save-dir <carpeta>` guarda en otra carpeta: una memoria USB conectada al ordenador o la carpeta de Google Drive, Dropbox, OneDrive o iCloud Drive del ordenador, que la sube sola a la nube.
+- `--no-save` desactiva la función.
+
+Solo pueden enviar archivos las apps conectadas al puente por WebSocket (reciben una clave distinta cada vez que arranca el puente), y solo vídeos y registros (`.mp4`, `.webm`, `.mov`, `.json`, `.csv`, `.srt`, `.vtt`, `.ass`).
 
 ## Probar sin consolas
 
@@ -103,6 +113,8 @@ Usa los «single executable applications» de Node.js: el script junta `bridge.j
 ## Seguridad
 
 El puente acepta conexiones de cualquier dispositivo de la red local. Úsalo en la red del show, no en redes públicas.
+
+Un dispositivo conectado al puente puede enviarle vídeos (solo vídeo y subtítulos, a la carpeta de vídeos, sin sobrescribir nada). Si no lo necesitas, arráncalo con `--no-save`.
 
 ## Protocolo (para integradores)
 

@@ -15,9 +15,11 @@ import { renderVideo, RENDER_PRESETS, outputSize, estimateSize } from './render.
 import * as X from './exporters.js';
 import { isNative } from './native.js';
 import { Timecode } from './timecode.js';
+import { Saver } from './save.js';
 import { fmtFrames, rateLabel } from './tcmath.js';
 
 const osc = new OscClient();
+const saver = new Saver(osc);
 const timecode = new Timecode(osc);
 const media = new Media();
 const recorder = new TakeRecorder();
@@ -55,6 +57,7 @@ function showTab(name, updateHash = true) {
   if (name === 'camara' || name === 'audio') refreshDevices();
   if (name === 'calidad') refreshQualityTab();
   if (name === 'timecode') { refreshTcDevices(); renderTcTab(); }
+  if (name === 'desar') saver.renderTab(true);
 }
 
 /* =============================== Enlaces de ajustes =============================== */
@@ -558,6 +561,7 @@ async function stopRecording() {
   });
   updateStorageLine();
   review.refresh(res.take.id);
+  saver.auto('take', { blob: res.clean, name: `${X.baseName(res.take)}.${extForMime(res.clean.type || res.take.mimeType)}`, kind: 'take' });
 }
 
 function updateRecUi() {
@@ -725,9 +729,11 @@ async function startRender() {
     rv.src = url;
     $('#renderResult').hidden = false;
     $('#renderInfo').textContent = `${out.width}×${out.height}, ${fmtBytes(out.blob.size)}, ${mimeLabel(out.mime, true)}`;
-    $('#btnRenderDownload').onclick = () => download(out.blob, `${X.baseName(take)}_final.${extForMime(out.mime)}`);
+    const finalFile = { blob: out.blob, name: `${X.baseName(take)}_final.${extForMime(out.mime)}`, kind: 'render' };
+    $('#btnRenderDownload').onclick = () => saver.open(finalFile);
     setRenderStatus('r.done');
     toast(t('r.doneToast'), 'ok');
+    saver.auto('render', finalFile);
   } catch (err) {
     setRenderStatus('r.failed', { msg: err.message });
     toast(t('r.failed', { msg: err.message }), 'error', 7000);
@@ -938,6 +944,7 @@ function relocalize() {
   showRenderStatus();
   if (review) review.relocalize();
   if (game) game.relocalize();
+  saver.relocalize();
   syncBindings('*');
 }
 
@@ -1010,6 +1017,11 @@ function wire() {
   });
   osc.addEventListener('status', updateLinkUi);
   osc.addEventListener('info', updateLinkUi);
+  // El pont pot rebre vídeos: la llista de destinacions depèn de la connexió
+  osc.addEventListener('status', () => saver.emit('change'));
+  osc.addEventListener('info', () => saver.emit('change'));
+  saver.bindTab();
+  saver.addEventListener('options', () => showTab('desar'));
   osc.addEventListener('ports', updatePortBadges);
   osc.addEventListener('sync', debounce(updateLinkUi, 1500));
   osc.addEventListener('osc', (e) => onOsc(e.detail));
@@ -1268,6 +1280,7 @@ async function init() {
   bindInputs();
   await storage.init();
   review = new Review();
+  review.addEventListener('save', (e) => saver.open({ ...e.detail, kind: 'take' }));
   review.addEventListener('takes', () => { if (currentTab === 'render') refreshRenderTab(); });
   wire();
   await osc.detectBridgeOrigin();
@@ -1294,7 +1307,7 @@ async function init() {
   review.refresh();
   requestAnimationFrame(liveLoop);
   // Para pruebas y depuración desde la consola
-  window.larryspi = { store, osc, media, recorder, review, storage, timecode };
+  window.larryspi = { store, osc, media, recorder, review, storage, timecode, saver };
 }
 
 init().catch((err) => {

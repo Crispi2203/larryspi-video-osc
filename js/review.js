@@ -619,7 +619,8 @@ export class Review extends EventTarget {
     const blob = await loadTakeBlob(this.take, this.version);
     if (!blob) return;
     const suffix = this.version === 'live' ? `_${tr('file.live')}` : this.version === 'render' ? '_final' : '';
-    download(blob, `${X.baseName(this.take)}${suffix}.${extForMime(blob.type)}`);
+    // La finestra «Desa o envia» (dispositiu, carpeta, pont, núvol o compartir)
+    this.emit('save', { blob, name: `${X.baseName(this.take)}${suffix}.${extForMime(blob.type)}` });
   }
 
   exportAs(kind) {

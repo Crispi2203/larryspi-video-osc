@@ -80,6 +80,7 @@ export function defaults() {
     },
     // Timecode extern: off | artnet | ltc
     tc: { source: 'off', artnetPort: 6454, artnetIp: '', ltcDeviceId: '', ltcChannel: 'auto', rate: 'auto', offsetMs: 0 },
+    save: { autoTake: 'off', autoRender: 'off' },
     render: {
       preset: 'alta', resolution: '1080', fps: 'source', videoBitrate: 10, audioBitrate: 192, mimeType: 'auto',
       exclude: [], timecode: true, clock: false, title: false,

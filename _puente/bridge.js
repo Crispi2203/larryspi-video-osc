@@ -15,12 +15,14 @@ const net = require('net');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const crypto = require('crypto');
+const { pipeline } = require('stream');
 const { performance } = require('perf_hooks');
 const { attachWebSocket } = require('./lib/ws');
 const { decodePacket, encodeMessage } = require('./lib/osc');
 const { ensureCertificates } = require('./lib/cert');
 
-const VERSION = '1.6.0';
+const VERSION = '1.7.0';
 
 /* ------------------------------ Ejecutable (Node SEA) ------------------------------ */
 // Dentro del ejecutable, Node, el puente y la app web viajan en un solo archivo (assets «app/…»).
@@ -51,6 +53,11 @@ function defaultCertDir() {
   return path.join(process.env.XDG_CONFIG_HOME || path.join(home, '.config'), 'larryspi-puente', 'certs');
 }
 
+/** Carpeta donde se guardan los vídeos que envía la app (Vídeos o Películas del usuario) */
+function defaultSaveDir() {
+  return path.join(os.homedir(), process.platform === 'darwin' ? 'Movies' : 'Videos', 'LarrysPiVideoOSC');
+}
+
 /** En el ejecutable abierto con doble clic, la ventana espera antes de cerrarse para que se pueda leer el error. */
 function pauseIfInteractive() {
   if (!IS_EXE || !process.stdin.isTTY) return Promise.resolve();
@@ -70,6 +77,8 @@ function parseArgs(argv) {
     bind: process.env.OSC_BIND || '0.0.0.0',
     app: process.env.APP_DIR || null,
     certDir: process.env.CERT_DIR || defaultCertDir(),
+    saveDir: process.env.SAVE_DIR || defaultSaveDir(),
+    save: process.env.SAVE !== '0',
     tcp: true,
     verbose: false,
     quiet: false,
@@ -84,6 +93,8 @@ function parseArgs(argv) {
       case '--bind': opts.bind = next(); break;
       case '--app': opts.app = path.resolve(next()); break;
       case '--cert-dir': opts.certDir = path.resolve(next()); break;
+      case '--save-dir': opts.saveDir = path.resolve(next()); break;
+      case '--no-save': opts.save = false; break;
       case '--no-tcp': opts.tcp = false; break;
       case '-v': case '--verbose': opts.verbose = true; break;
       case '-q': case '--quiet': opts.quiet = true; break;
@@ -99,6 +110,8 @@ Uso: ${EXE_NAME} [opciones]
   --https-port 8443   Puerto HTTPS / wss:// (0 = desactivado)
   --app <carpeta>     Carpeta de la app web a servir (${IS_EXE ? 'por defecto, la que lleva dentro el ejecutable' : 'por defecto ../app o ./public'})
   --cert-dir <dir>    Carpeta de certificados (por defecto ${defaultCertDir()})
+  --save-dir <dir>    Carpeta donde se guardan los vídeos que envía la app (por defecto ${defaultSaveDir()})
+  --no-save           No aceptar vídeos de la app
   --no-tcp            No abrir OSC por TCP (solo UDP)
   -v, --verbose       Mostrar cada mensaje OSC recibido
   -q, --quiet         Mostrar solo errores
@@ -349,8 +362,14 @@ function info() {
     artnet: artnetStatus(),
     servesApp: Boolean(opts.app),
     runtime: IS_EXE ? 'exe' : 'node',
+    save: opts.save ? { dir: opts.saveDir } : null,
     time: now(),
   };
+}
+
+/** La información con el permiso para guardar archivos: solo para las apps conectadas por WebSocket */
+function helloInfo() {
+  return { ...info(), saveToken: opts.save ? SAVE_TOKEN : null };
 }
 
 /* ------------------------------ Conexiones WebSocket ------------------------------ */
@@ -358,14 +377,14 @@ function onWsConnection(conn) {
   const client = { conn, ports: new Set(), id: ++clientSeq, artnet: null };
   clients.add(client);
   log(`→ App conectada (#${client.id}) desde ${conn.remote}`);
-  conn.sendJSON(info());
+  conn.sendJSON(helloInfo());
 
   conn.on('message', (text) => {
     let msg;
     try { msg = JSON.parse(text); } catch { return; }
     switch (msg.type) {
       case 'hello':
-        conn.sendJSON(info());
+        conn.sendJSON(helloInfo());
         break;
       case 'listen': {
         const ports = (Array.isArray(msg.ports) ? msg.ports : [])
@@ -463,6 +482,71 @@ function certOkPage(lang) {
 </div></body></html>`;
 }
 
+/* ------------------------------ Guardar archivos de la app ------------------------------ */
+// La app envía los vídeos (y registros) por POST /__bridge/save?name=…  con el token que recibe por el
+// WebSocket. Se guardan en opts.saveDir, sin sobrescribir nunca: «nombre (2).mp4» si ya existe.
+const SAVE_TOKEN = crypto.randomBytes(18).toString('hex');
+const SAVE_EXT = new Set(['.mp4', '.webm', '.mov', '.ogv', '.mkv', '.json', '.csv', '.srt', '.vtt', '.ass', '.txt']);
+const SAVE_MAX = 64 * 1024 ** 3;
+let saveCount = 0;
+
+function sameToken(a) {
+  const x = Buffer.from(String(a || ''));
+  const y = Buffer.from(SAVE_TOKEN);
+  return x.length === y.length && crypto.timingSafeEqual(x, y);
+}
+
+/** Nombre de archivo seguro en Windows, macOS y Linux (sin carpetas ni caracteres reservados) */
+function cleanSaveName(name) {
+  let n = String(name || '').split(/[\\/]/).pop().normalize('NFC')
+    .replace(/[\u0000-\u001f\u007f<>:"|?*]/g, '_').replace(/^[\s.]+|[\s.]+$/g, '').slice(0, 150);
+  if (/^(con|prn|aux|nul|com\d|lpt\d)(\..*)?$/i.test(n)) n = `_${n}`;
+  return n;
+}
+
+function uniquePath(dir, name) {
+  const ext = path.extname(name);
+  const base = name.slice(0, name.length - ext.length);
+  let p = path.join(dir, name);
+  for (let i = 2; fs.existsSync(p); i++) p = path.join(dir, `${base} (${i})${ext}`);
+  return p;
+}
+
+function handleSave(req, res, cors) {
+  const reply = (code, obj) => {
+    if (res.headersSent) return;
+    res.writeHead(code, { ...cors, 'Content-Type': 'application/json; charset=utf-8', Connection: code === 200 ? 'keep-alive' : 'close' });
+    res.end(JSON.stringify(obj));
+  };
+  const refuse = (code, error) => { reply(code, { ok: false, error }); req.resume(); };
+  if (req.method !== 'POST') return refuse(405, 'method');
+  if (!opts.save) return refuse(403, 'disabled');
+  const q = new URL(req.url, 'http://x').searchParams;
+  if (!sameToken(req.headers['x-larryspi-token'] || q.get('token'))) return refuse(403, 'token');
+  const name = cleanSaveName(q.get('name'));
+  if (!name) return refuse(400, 'name');
+  if (!SAVE_EXT.has(path.extname(name).toLowerCase())) return refuse(415, 'type');
+  const declared = Number(req.headers['content-length']);
+  if (Number.isFinite(declared) && declared > SAVE_MAX) return refuse(413, 'size');
+  try { fs.mkdirSync(opts.saveDir, { recursive: true }); } catch (err) { return refuse(500, `dir: ${err.code || err.message}`); }
+
+  const tmp = path.join(opts.saveDir, `.${name}.${crypto.randomBytes(4).toString('hex')}.part`);
+  let size = 0;
+  req.on('data', (c) => { size += c.length; if (size > SAVE_MAX) req.destroy(new Error('size')); });
+  pipeline(req, fs.createWriteStream(tmp, { flags: 'wx' }), (err) => {
+    const fail = (code, error) => { fs.rm(tmp, { force: true }, () => {}); reply(code, { ok: false, error }); };
+    if (err) return fail(err.code === 'ENOSPC' ? 507 : 500, err.code === 'ENOSPC' ? 'space' : 'write');
+    if (Number.isFinite(declared) && size !== declared) return fail(400, 'incomplete');
+    const final = uniquePath(opts.saveDir, name);
+    fs.rename(tmp, final, (err2) => {
+      if (err2) return fail(500, 'write');
+      saveCount++;
+      log(`\n  ⤓ Guardado: ${final} (${(size / 1048576).toFixed(1)} MB)`);
+      reply(200, { ok: true, name: path.basename(final), dir: opts.saveDir, size });
+    });
+  });
+}
+
 /** Archivo de la app que lleva dentro el ejecutable (assets «app/…»), o null */
 const embeddedCache = new Map();
 function embeddedFile(pathname) {
@@ -492,6 +576,10 @@ function serve(req, res) {
     let lang = 'ca';
     try { lang = new URL(req.url, 'http://x').searchParams.get('lang') || 'ca'; } catch { /* per defecte */ }
     res.writeHead(200, { ...cors, 'Content-Type': 'text/html; charset=utf-8' }).end(certOkPage(lang));
+    return;
+  }
+  if (pathname === '/__bridge/save') {
+    handleSave(req, res, cors);
     return;
   }
   if (pathname === '/ca.crt' && caCertPem) {
@@ -544,6 +632,7 @@ async function main() {
 
   if (opts.httpPort) {
     httpServer = http.createServer(serve);
+    httpServer.requestTimeout = 0; // vídeos grandes: sin límite de 5 minutos por petición
     attachWebSocket(httpServer, '/osc', onWsConnection);
     if (!(await listen(httpServer, opts.httpPort, 'HTTP'))) httpServer = null;
   }
@@ -556,6 +645,7 @@ async function main() {
       });
       caCertPem = certs.caCertPem;
       httpsServer = https.createServer({ key: certs.key, cert: certs.cert }, serve);
+      httpsServer.requestTimeout = 0;
       attachWebSocket(httpsServer, '/osc', onWsConnection);
       if (!(await listen(httpsServer, opts.httpsPort, 'HTTPS'))) httpsServer = null;
       if (certs.regenerated) log('  (certificado HTTPS generado para las IP actuales)');
@@ -582,6 +672,7 @@ async function main() {
   if (httpsServer) line('WebSocket seguro (wss):', `wss://${ip}:${opts.httpsPort}/osc`);
   if (httpServer && httpsServer) line('Certificado CA (opcional):', `http://${ip}:${opts.httpPort}/ca.crt`);
   if (IS_EXE && httpsServer) line('Carpeta de certificados:', opts.certDir);
+  if (opts.save && (httpServer || httpsServer)) line('Vídeos enviados por la app:', opts.saveDir);
   log('');
   log('  IP de este equipo (destino para MA3 / QLab):');
   for (const a of lan) log(`     ${a.address.padEnd(16)} (${a.iface})`);

@@ -62,6 +62,7 @@
     <button role="tab" id="t-timecode" data-tab="timecode" aria-controls="tab-timecode" aria-selected="false" data-i18n="tab.timecode">Timecode</button>
     <button role="tab" id="t-calidad" data-tab="calidad" aria-controls="tab-calidad" aria-selected="false" data-i18n="tab.calidad">Qualitat</button>
     <button role="tab" id="t-render" data-tab="render" aria-controls="tab-render" aria-selected="false" data-i18n="tab.render">Render</button>
+    <button role="tab" id="t-desar" data-tab="desar" aria-controls="tab-desar" aria-selected="false" data-i18n="tab.desar">Desar</button>
   </nav>
 </div>
 </div>
@@ -563,6 +564,30 @@
     </div>
   </fieldset>
 </section>
+<!-- ============================== DESAR ============================== -->
+<section id="tab-desar" class="panel settings" role="tabpanel" aria-labelledby="t-desar" hidden>
+  <h1 data-i18n="save.h1">Desar i compartir</h1>
+  <p class="lead" data-i18n="save.lead"></p>
+  <fieldset class="group">
+    <legend data-i18n="save.where">Destinacions</legend>
+    <div class="dest-list" id="saveDests"></div>
+    <p class="help" data-i18n="save.folder.help"></p>
+    <p class="help" id="saveCloudNote" hidden></p>
+  </fieldset>
+  <fieldset class="group">
+    <legend data-i18n="save.auto">Desar automàticament</legend>
+    <div class="grid-2">
+      <label class="field"><span data-i18n="save.autoTake">Cada presa, en acabar de gravar</span><select class="input" id="saveAutoTake"></select></label>
+      <label class="field"><span data-i18n="save.autoRender">Cada render, en acabar</span><select class="input" id="saveAutoRender"></select></label>
+    </div>
+    <p class="help" data-i18n="save.autoHelp"></p>
+  </fieldset>
+  <fieldset class="group">
+    <legend data-i18n="save.transfers">Enviaments</legend>
+    <div class="transfers" id="saveTransfers"></div>
+  </fieldset>
+</section>
+
 </main>
 
 <dialog class="dialog" id="shiftDialog">
