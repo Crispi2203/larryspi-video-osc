@@ -1,5 +1,6 @@
 # Compila el puente como ejecutable de Windows, Mac y Linux (con la app web dentro) y lo publica en
 # Releases, en «Puente (Windows, Mac y Linux)». También publica la versión para Node.js.
+# En una pull request solo compila y prueba (no publica nada).
 # Este archivo va en: .github/workflows/puente.yml
 name: Puente ejecutable
 
@@ -11,6 +12,18 @@ on:
       - 'index.html'
       - 'manifest.webmanifest'
       - 'sw.js'
+      - 'oauth.html'
+      - 'css/**'
+      - 'js/**'
+      - 'icons/**'
+      - '.github/workflows/puente.yml'
+  pull_request:
+    paths:
+      - '_puente/**'
+      - 'index.html'
+      - 'manifest.webmanifest'
+      - 'sw.js'
+      - 'oauth.html'
       - 'css/**'
       - 'js/**'
       - 'icons/**'
@@ -21,7 +34,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: puente
+  group: puente-${{ github.ref }}
   cancel-in-progress: true
 
 env:
@@ -85,7 +98,7 @@ jobs:
   publicar:
     name: Publicar en Releases
     needs: ejecutable
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && github.event_name != 'pull_request' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:

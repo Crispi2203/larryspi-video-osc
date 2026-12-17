@@ -43,6 +43,19 @@ function get(url) {
   });
 }
 
+function post(url, headers, body) {
+  return new Promise((resolve) => {
+    const r = http.request(url, { method: 'POST', headers: { ...headers, 'Content-Length': body.length } }, (res) => {
+      let text = '';
+      res.setEncoding('utf8');
+      res.on('data', (d) => { text += d; });
+      res.on('end', () => { let json = null; try { json = JSON.parse(text); } catch { /* text */ } resolve({ status: res.statusCode, json }); });
+    });
+    r.on('error', (e) => resolve({ status: 0, json: null, error: e.message }));
+    r.end(body);
+  });
+}
+
 async function waitFor(url, ms = 20000) {
   const t0 = Date.now();
   while (Date.now() - t0 < ms) {
@@ -85,6 +98,8 @@ async function main() {
     ok('sirve js/main.js', js.status === 200 && js.type.startsWith('text/javascript') && js.body.length > 1000, `${js.status} ${js.type}`);
     const sw = await get(`http://127.0.0.1:${HTTP}/sw.js`);
     ok('sirve sw.js', sw.status === 200 && sw.body.includes('VERSION'), String(sw.status));
+    const oauth = await get(`http://127.0.0.1:${HTTP}/oauth.html`);
+    ok('sirve oauth.html (Dropbox)', oauth.status === 200 && oauth.body.includes('larryspi-oauth'), String(oauth.status));
     const missing = await get(`http://127.0.0.1:${HTTP}/no-existe.txt`);
     ok('404 si no existe', missing.status === 404, String(missing.status));
     const sneaky = await get(`http://127.0.0.1:${HTTP}/../../etc/passwd`);
@@ -111,6 +126,17 @@ async function main() {
       execFileSync(bin, [...pre, '--send-test', '--port', String(OSC), '/larryspi/send-test', 'hola'], { timeout: 30000, stdio: 'ignore' });
       await sleep(700);
       ok('--send-test envía OSC', got.some((m) => m.type === 'osc' && m.address === '/larryspi/send-test'));
+      // Guardar un vídeo enviado por la app (1.7): token del WebSocket, carpeta de Vídeos del usuario
+      const hello = got.find((m) => m.type === 'info' && m.saveToken && m.save);
+      ok('WebSocket: token para guardar vídeos', Boolean(hello), hello ? hello.save.dir : JSON.stringify(got.find((m) => m.type === 'info') || {}).slice(0, 200));
+      if (hello) {
+        const body = Buffer.from('prueba de vídeo');
+        const r = await post(`http://127.0.0.1:${HTTP}/__bridge/save?name=${encodeURIComponent('Prueba ñ.webm')}`, { 'Content-Type': 'video/webm', 'X-LarrysPi-Token': hello.saveToken }, body);
+        const file = path.join(hello.save.dir, 'Prueba ñ.webm');
+        ok('guarda un vídeo de la app', r.status === 200 && r.json && r.json.ok && fs.existsSync(file) && fs.readFileSync(file).equals(body), `${r.status} ${JSON.stringify(r.json)}`);
+        const bad = await post(`http://127.0.0.1:${HTTP}/__bridge/save?name=x.webm`, { 'X-LarrysPi-Token': 'mal' }, body);
+        ok('sin token no guarda', bad.status === 403, String(bad.status));
+      }
     } else {
       console.log('(sin WebSocket en esta versión de Node: se salta esa parte)');
     }

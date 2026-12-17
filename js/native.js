@@ -308,15 +308,27 @@ export class NativeSocket {
 }
 
 /* ------------------------------ Desar fitxers ------------------------------ */
-/** Desa un Blob a Baixades/LarrysPiVideoOSC per trossos (l'APK no admet <a download>). */
-export async function nativeSave(blob, name) {
-  const id = native.saveStart(String(name), blob.type || 'application/octet-stream');
-  if (!id) throw new Error('no es pot crear el fitxer');
+/**
+ * Desa un Blob per trossos (l'APK no admet <a download>). Destinacions: 'downloads' (Baixades/LarrysPiVideoOSC),
+ * 'folder' (la carpeta triada, també memòries USB) i 'share' (obre «Comparteix» d'Android en acabar).
+ */
+export async function nativeSave(blob, name, { target = 'downloads', onProgress, signal } = {}) {
+  const mime = blob.type || 'application/octet-stream';
+  const id = target === 'downloads' || typeof native.saveStartTo !== 'function'
+    ? native.saveStart(String(name), mime)
+    : native.saveStartTo(String(name), mime, target);
+  if (!id) {
+    const err = new Error(target === 'folder' ? 'nofolder' : 'no es pot crear el fitxer');
+    err.code = target === 'folder' ? 'nofolder' : 'denied';
+    throw err;
+  }
   const CHUNK = 1024 * 1024;
   try {
     for (let off = 0; off < blob.size; off += CHUNK) {
+      if (signal && signal.aborted) { const e = new Error('cancel'); e.code = 'cancel'; throw e; }
       const part = new Uint8Array(await blob.slice(off, off + CHUNK).arrayBuffer());
-      if (!native.saveChunk(id, bytesToB64(part))) throw new Error('error en escriure');
+      if (!native.saveChunk(id, bytesToB64(part))) { const e = new Error('error en escriure'); e.code = 'space'; throw e; }
+      if (onProgress) onProgress(Math.min(blob.size, off + CHUNK));
     }
   } catch (err) {
     try { native.saveAbort(id); } catch { /* res */ }

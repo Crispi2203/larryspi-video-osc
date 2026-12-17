@@ -2,6 +2,7 @@ package com.larryspi.videoosc;
 
 import android.Manifest;
 import android.app.Activity;
+import android.content.ClipData;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
@@ -35,7 +36,8 @@ import java.util.regex.Pattern;
 
 /**
  * LarrysPiVideoOSC per a Android: la mateixa app web (assets/www) dins d'un WebView,
- * amb recepció OSC per UDP al propi mòbil (sense pont) i desat de fitxers a Baixades.
+ * amb recepció OSC per UDP al propi mòbil (sense pont) i desat de fitxers a Baixades, a una carpeta
+ * triada (també memòries USB) o a una altra app amb «Comparteix».
  */
 public class MainActivity extends Activity {
     static final String HOST = "appassets.androidplatform.net";
@@ -43,6 +45,7 @@ public class MainActivity extends Activity {
     private static final int REQ_MEDIA = 1;
     private static final int REQ_FILE = 2;
     private static final int REQ_LTC = 3;
+    private static final int REQ_TREE = 4;
 
     private WebView web;
     private OscReceiver osc;
@@ -257,6 +260,21 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onActivityResult(int code, int result, Intent data) {
+        if (code == REQ_TREE) {
+            String js;
+            Uri uri = data != null ? data.getData() : null;
+            if (result == RESULT_OK && uri != null) {
+                try {
+                    js = "{\"ok\":true,\"name\":" + jsString(saver.setTree(uri)) + "}";
+                } catch (Exception e) {
+                    js = "{\"ok\":false,\"error\":\"denied\"}";
+                }
+            } else {
+                js = "{\"ok\":false,\"error\":\"cancel\"}";
+            }
+            web.evaluateJavascript("window.__lpFolderPicked && window.__lpFolderPicked(" + js + ")", null);
+            return;
+        }
         if (code == REQ_FILE) {
             if (fileCallback != null) {
                 fileCallback.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(result, data));
@@ -297,6 +315,31 @@ public class MainActivity extends Activity {
     }
 
     /* ------------------------------ Pont JavaScript ------------------------------ */
+
+    /** Text entre cometes per a JSON / JavaScript */
+    static String jsString(String s) {
+        StringBuilder b = new StringBuilder("\"");
+        for (char c : (s == null ? "" : s).toCharArray()) {
+            if (c == '"' || c == '\\') b.append('\\').append(c);
+            else if (c < 0x20 || c == 0x2028 || c == 0x2029) b.append(String.format(Locale.ROOT, "\\u%04x", (int) c));
+            else b.append(c);
+        }
+        return b.append('"').toString();
+    }
+
+    /** Obre «Comparteix» d'Android amb el fitxer que s'acaba de preparar */
+    private void shareFile(FileSaver.Shared shared) {
+        Uri uri = SharedFilesProvider.uriFor(this, shared.file);
+        Intent send = new Intent(Intent.ACTION_SEND);
+        send.setType(shared.mime);
+        send.putExtra(Intent.EXTRA_STREAM, uri);
+        send.putExtra(Intent.EXTRA_TITLE, shared.file.getName());
+        send.setClipData(ClipData.newRawUri(shared.file.getName(), uri));
+        send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        Intent chooser = Intent.createChooser(send, shared.file.getName());
+        chooser.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        startActivity(chooser);
+    }
 
     private static int jsonInt(String json, String key, int fallback) {
         if (json == null) return fallback;
@@ -372,8 +415,41 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
+        public String saveStartTo(String name, String mime, String target) {
+            return saver.startTo(name, mime, target);
+        }
+
+        @JavascriptInterface
         public String saveEnd(String id) {
-            return saver.end(id);
+            String where = saver.end(id);
+            if (where.startsWith("share:")) {
+                FileSaver.Shared shared = saver.takeShared();
+                if (shared != null) runOnUiThread(() -> shareFile(shared));
+                return "share";
+            }
+            return where;
+        }
+
+        /** Obre el selector de carpetes d'Android; la resposta arriba a window.__lpFolderPicked */
+        @JavascriptInterface
+        public void pickFolder() {
+            runOnUiThread(() -> {
+                Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+                i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                        | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION | Intent.FLAG_GRANT_PREFIX_URI_PERMISSION);
+                try {
+                    startActivityForResult(i, REQ_TREE);
+                } catch (Exception e) {
+                    web.evaluateJavascript("window.__lpFolderPicked && window.__lpFolderPicked({\"ok\":false,\"error\":\"denied\"})", null);
+                }
+            });
+        }
+
+        /** {"name":"…"} de la carpeta triada, o "" si no n'hi ha (o s'ha perdut el permís) */
+        @JavascriptInterface
+        public String folderInfo() {
+            Uri tree = saver.tree();
+            return tree == null ? "" : "{\"name\":" + jsString(saver.treeName(tree)) + "}";
         }
 
         @JavascriptInterface

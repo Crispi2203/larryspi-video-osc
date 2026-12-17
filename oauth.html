@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="ca">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>LarrysPiVideoOSC</title>
+<meta name="robots" content="noindex">
+</head>
+<body style="font-family:system-ui,sans-serif;background:#0A0A0A;color:#F2F2F2;display:grid;place-items:center;min-height:100vh;margin:0;text-align:center">
+<p id="m" style="max-width:360px;padding:24px;color:#9A9A9A"></p>
+<script>
+// Torna el resultat de l'inici de sessió (Dropbox) a la finestra de LarrysPiVideoOSC que l'ha obert.
+(function () {
+  var q = new URLSearchParams(location.search);
+  var msg = { type: 'larryspi-oauth', code: q.get('code'), state: q.get('state'), error: q.get('error'), description: q.get('error_description') };
+  try { var bc = new BroadcastChannel('larryspi-oauth'); bc.postMessage(msg); bc.close(); } catch (e) { /* res */ }
+  try { localStorage.setItem('larryspi-oauth-result', JSON.stringify(msg)); } catch (e) { /* res */ }
+  try { if (window.opener) window.opener.postMessage(msg, location.origin); } catch (e) { /* res */ }
+  var es = (navigator.language || '').toLowerCase().indexOf('es') === 0;
+  document.getElementById('m').textContent = es
+    ? 'Listo. Puedes cerrar esta ventana y volver a LarrysPiVideoOSC.'
+    : 'Fet. Pots tancar aquesta finestra i tornar a LarrysPiVideoOSC.';
+  setTimeout(function () { window.close(); }, 400);
+})();
+</script>
+</body>
+</html>

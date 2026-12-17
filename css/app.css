@@ -610,6 +610,50 @@ input[type="radio"]:checked { border-color: var(--y); background: radial-gradien
 .toast.out { opacity: 0; transform: translateY(8px); }
 .toast .btn { margin-left: auto; }
 
+/* ================= Desar i compartir ================= */
+.dest-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; margin: 0 0 14px; }
+.dest-row {
+  display: grid; grid-template-columns: 40px minmax(0, 1fr) auto; align-items: center; gap: 12px;
+  padding: 10px 12px; border-radius: 12px; background: var(--row); border: 1px solid var(--line);
+}
+.dest-row.off { opacity: 0.6; }
+.dest-icon { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 10px; background: var(--well); color: var(--y); }
+.dest-icon svg { width: 22px; height: 22px; }
+.dest-text { display: grid; gap: 2px; min-width: 0; }
+.dest-text b { font-weight: 800; }
+.dest-text small { color: var(--ink-dim); overflow-wrap: anywhere; }
+.dest-actions { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; }
+.dest-wait { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+@media (max-width: 520px) {
+  .dest-row { grid-template-columns: 40px minmax(0, 1fr); }
+  .dest-actions { grid-column: 1 / -1; justify-content: flex-start; }
+}
+.savedlg { width: min(520px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); }
+.save-file { color: var(--ink-dim); overflow-wrap: anywhere; }
+.dest-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; margin: 0 0 14px; }
+.dest-btn {
+  display: grid; grid-template-columns: 40px minmax(0, 1fr); align-items: center; gap: 12px; width: 100%;
+  padding: 10px 12px; border-radius: 12px; cursor: pointer; text-align: left; color: var(--ink);
+  border: 1px solid #383838; background: var(--dark-grad); box-shadow: var(--raise); font: inherit;
+}
+.dest-btn:hover { border-color: var(--y-line); }
+.dest-btn:active { transform: translateY(2px); box-shadow: 0 1px 0 rgba(0, 0, 0, 0.6); }
+.dest-btn.setup .dest-text small { color: var(--y); }
+/* minmax(0, 1fr): sense això, un nom de fitxer llarg eixampla la columna i surt de la pantalla */
+.transfers { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+.transfer { padding: 10px 12px; border-radius: 12px; background: var(--row); border: 1px solid var(--line); }
+.transfer .progress { margin: 8px 0 6px; }
+.transfer.st-done .progress-bar { background: var(--go); }
+.transfer.st-error .progress-bar, .transfer.st-cancel .progress-bar { background: var(--ink-faint); }
+.tr-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.tr-head b { flex: none; white-space: nowrap; }
+.tr-icon { display: grid; place-items: center; color: var(--y); }
+.tr-icon svg { width: 18px; height: 18px; }
+.tr-name { flex: 1 1 auto; min-width: 0; color: var(--ink-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tr-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.tr-status { flex: 1 1 auto; color: var(--ink-dim); overflow-wrap: anywhere; }
+.transfer.st-error .tr-status { color: var(--tally); }
+
 /* ================= Joc amagat (tres tocs al logo) ================= */
 .brand-logo { touch-action: manipulation; -webkit-user-drag: none; user-select: none; -webkit-user-select: none; }
 .game {
