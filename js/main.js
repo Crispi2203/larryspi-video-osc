@@ -36,6 +36,8 @@ let rxTimer = null;
 let stageHint = null; // () => text, per poder-lo traduir de nou
 let renderMsg = { key: 'r.idle' }; // text de l'estat del render
 let ltcNote = null; // avís si el LTC entra pel mateix dispositiu que l'àudio de la gravació
+let game = null; // joc amagat: es carrega només quan s'obre
+let gameReady = null;
 
 /* =============================== Pestañas =============================== */
 function showTab(name, updateHash = true) {
@@ -876,6 +878,41 @@ function updateLtcExclude() {
   if (currentTab === 'timecode') renderTcTab();
 }
 
+/* =============================== Joc amagat =============================== */
+// Tres tocs seguits al logo obren «Invasió de focus». No es pot obrir mentre es grava o es fa un render.
+function setupHiddenGame() {
+  const logo = $('.brand-logo');
+  if (!logo) return;
+  let taps = [];
+  logo.addEventListener('click', () => {
+    const now = performance.now();
+    if (taps.length && now - taps[taps.length - 1] > 600) taps = [];
+    taps.push(now);
+    if (taps.length < 3) return;
+    taps = [];
+    openGame();
+  });
+}
+
+async function openGame() {
+  if (recorder.active || recorder.state === 'stopping') { toast(t('game.notWhileRec'), 'warn'); return; }
+  if (rendering) { toast(t('game.notWhileRender'), 'warn'); return; }
+  try {
+    // Una sola càrrega encara que es toqui el logo moltes vegades mentre es descarrega
+    if (!gameReady) {
+      gameReady = import('./game.js').then(({ GameDialog }) => {
+        game = new GameDialog();
+        if (window.larryspi) window.larryspi.game = game;
+        return game;
+      });
+    }
+    (await gameReady).open();
+  } catch (err) {
+    gameReady = null;
+    console.error(err);
+  }
+}
+
 /* =============================== Idioma =============================== */
 function relocalize() {
   applyI18n();
@@ -900,6 +937,7 @@ function relocalize() {
   setStageHint(stageHint);
   showRenderStatus();
   if (review) review.relocalize();
+  if (game) game.relocalize();
   syncBindings('*');
 }
 
@@ -946,6 +984,7 @@ function wire() {
     media.setZoom(e.target.value).catch(() => {});
   });
   recorder.addEventListener('state', updateRecUi);
+  recorder.addEventListener('state', () => { if (game && recorder.active) game.close(); });
   recorder.addEventListener('storage-error', () => toast(t('toast.storageFull'), 'error', 9000));
   recorder.addEventListener('error', (e) => toast(t('toast.recError', { msg: e.detail && e.detail.message ? e.detail.message : e.detail }), 'error', 8000));
   media.addEventListener('ended', () => {
@@ -1247,6 +1286,7 @@ async function init() {
   }
   if (store.get('osc.demo')) osc.startDemo();
   setupOffline();
+  setupHiddenGame();
   maybeAutoConnect();
   timecode.apply();
   renderTcTab();
