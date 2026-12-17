@@ -97,7 +97,7 @@ export class TakeRecorder extends EventTarget {
     return this.active ? this.videoTimeAt(nowMs()) : 0;
   }
 
-  async start({ stream, liveStream = null, quality, name, project, sources, width, height, fps, logDuringPause = true, tcSource = 'off' }) {
+  async start({ stream, liveStream = null, quality, name, project, sources, tags = [], width, height, fps, logDuringPause = true, tcSource = 'off' }) {
     if (this.active) return this.take;
     const mime = pickMime(quality.mimeType);
     const opts = {
@@ -122,6 +122,8 @@ export class TakeRecorder extends EventTarget {
       size: 0,
       events: [],
       sources: JSON.parse(JSON.stringify(sources)),
+      // Etiquetas de las notas tal como eran al grabar (nombre y color)
+      tags: JSON.parse(JSON.stringify(tags || [])),
       segments: [],
       startedAtWall: Date.now(),
       // Timecode extern: [[segon del vídeo, fotograma | null, velocitat], ...]
@@ -191,7 +193,8 @@ export class TakeRecorder extends EventTarget {
   addEvent(evt) {
     if (!this.active) return null;
     const paused = this.state === 'paused';
-    if (paused && !this.logDuringPause) return null;
+    // Las notas se guardan siempre, también en pausa
+    if (paused && !this.logDuringPause && !evt.keep) return null;
     const ev = {
       id: uid(),
       t: Math.max(0, this.videoTimeAt(evt.clientMs)),
@@ -204,6 +207,7 @@ export class TakeRecorder extends EventTarget {
     };
     if (paused) ev.paused = true;
     if (evt.manual) ev.manual = true;
+    if (Array.isArray(evt.tags)) ev.tags = evt.tags.slice();
     this.take.events.push(ev);
     this.dirty = true;
     return ev;

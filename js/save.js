@@ -260,7 +260,9 @@ export class Saver extends EventTarget {
       tr.where = (res && res.where) || '';
       tr.link = (res && res.link) || '';
       tr.file = null; // ja no cal: només es guarda per tornar-ho a provar
-      if (dest !== 'device' && dest !== 'share') toast(t('save.done', { dest: this.label(dest), name: (res && res.name) || tr.name }), 'ok', 6000);
+      // Al navegador, la baixada ja es veu a la barra de baixades; a l'APK, no: allà sí que cal l'avís
+      if (dest === 'device' && isNative) toast(t('native.saved', { name: (res && res.name) || tr.name }), 'ok', 6000);
+      else if (dest !== 'device' && dest !== 'share') toast(t('save.done', { dest: this.label(dest), name: (res && res.name) || tr.name }), 'ok', 6000);
     }, (err) => {
       const code = (err && err.code) || 'unknown';
       tr.state = code === 'cancel' ? 'cancel' : 'error';

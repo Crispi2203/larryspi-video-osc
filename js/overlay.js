@@ -143,7 +143,9 @@ function sourceBlock(ctx, src, items, o, unit, W, H, margin) {
   const dur = Math.max(0.3, Number(src.duration) || 4);
   const alpha = clamp((dur - age) / 0.4, 0, 1) * clamp(Number(src.opacity) || 0.9, 0.1, 1);
   const label = String(src.name || 'OSC');
-  const texts = items.map((it) => eventText(it.ev, src.format));
+  // o.textOf / o.colorOf: les notes porten les etiquetes al text i una barra del color de la primera etiqueta
+  const texts = items.map((it) => (o.textOf && o.textOf(it.ev, src)) || eventText(it.ev, src.format));
+  const bars = items.map((it) => (o.colorOf ? o.colorOf(it.ev, src) : null));
 
   // Primer es redueixen les ordres antigues; si la més nova encara no hi cap, es fa la lletra més petita
   let layout = null;
@@ -168,6 +170,7 @@ function sourceBlock(ctx, src, items, o, unit, W, H, margin) {
     if (layout.h <= maxH) break;
   }
   const { pad, labelPx, linePx, lineH, labelH, gapMsg, indent, wrapped, h } = layout;
+  const barsShown = bars.slice(bars.length - wrapped.length);
 
   ctx.font = `700 ${labelPx}px ${LABEL_FONT}`;
   const labelW = Math.min(ctx.measureText(label).width + labelPx * 0.7, maxW - pad * 2);
@@ -210,8 +213,8 @@ function sourceBlock(ctx, src, items, o, unit, W, H, margin) {
       wrapped.forEach((lines, i) => {
         const isNewest = i === wrapped.length - 1;
         ctx.globalAlpha = alpha * (isNewest ? 1 : 0.62);
-        if (isNewest) {
-          ctx.fillStyle = src.color || '#888';
+        if (isNewest || barsShown[i]) {
+          ctx.fillStyle = barsShown[i] || src.color || '#888';
           ctx.fillRect(x + pad, ly + lineH * 0.14, Math.max(2, linePx * 0.16), lines.length * lineH - lineH * 0.28);
         }
         ctx.fillStyle = INK;
@@ -292,7 +295,8 @@ function extTcBlock(ctx, tc, position, unit) {
 /**
  * Dibuja todas las marcas.
  * o = { time, model, sources, overlay, fps, exclude:Set, clockMs(time)→ms|null, title, timecode, clock, showTitle, timeLabel(at),
- *       extTc: { text, tag, state } | null }
+ *       extTc: { text, tag, state } | null,
+ *       hide(ev)→bool, textOf(ev, src)→text|null, colorOf(ev, src)→color|null }   (les tres últimes, per a les notes)
  */
 export function drawOverlay(ctx, W, H, o) {
   const ov = o.overlay || {};
@@ -310,6 +314,7 @@ export function drawOverlay(ctx, W, H, o) {
     const visible = [];
     for (let i = end - 1; i >= 0 && visible.length < maxLines; i--) {
       if (o.time - list[i].at > dur) break;
+      if (o.hide && o.hide(list[i].ev)) continue;
       visible.unshift(list[i]);
     }
     if (visible.length) blocks.push(sourceBlock(ctx, src, visible, o, unit, W, H, margin));

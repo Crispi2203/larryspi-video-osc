@@ -28,6 +28,9 @@
     <symbol id="i-down" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11M7 10.5l5 5 5-5M5 20h14"/></symbol>
     <symbol id="i-back" viewBox="0 0 24 24"><path d="M6 5h2.2v14H6zM19 5.5v13L9.5 12z"/></symbol>
     <symbol id="i-fwd" viewBox="0 0 24 24"><path d="M15.8 5H18v14h-2.2zM5 5.5v13l9.5-6.5z"/></symbol>
+    <symbol id="i-tag" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M3 12V4h8l10 10-8 8z"/><circle cx="7.5" cy="8.5" r="1.4" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="i-eye" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></symbol>
+    <symbol id="i-eye-off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.6-6.5 10-6.5c2 0 3.7.6 5.1 1.5M22 12s-3.6 6.5-10 6.5c-2 0-3.7-.6-5.1-1.5"/><path d="M4 20 20 4"/></symbol>
   </defs>
 </svg>
 
@@ -109,6 +112,22 @@
         <label class="project-field"><span data-i18n="rec.project">Projecte</span><input id="projectName" class="input" data-bind="project.name" autocomplete="off"></label>
         <button class="btn" id="btnMarker" type="button" disabled data-i18n-title="rec.markerTitle"><svg><use href="#i-marker"/></svg><span data-i18n="rec.marker">Marca</span></button>
       </div>
+      <section class="notes-card" id="notesCard" aria-labelledby="notesTitle">
+        <div class="notes-head">
+          <h2 id="notesTitle" data-i18n="notes.title">Notes</h2>
+          <span class="note-when" id="noteWhen" hidden></span>
+          <span class="spacer"></span>
+          <button class="btn btn-sm btn-ghost" id="btnNoteTags" type="button" data-i18n-title="notes.tagsBtnTitle" data-i18n-aria="notes.tagsBtn"><svg><use href="#i-tag"/></svg><span data-i18n="notes.tagsBtn">Etiquetes</span></button>
+        </div>
+        <div class="note-tags" id="noteTags" role="group" data-i18n-aria="notes.tags"></div>
+        <div class="note-compose">
+          <input id="noteText" class="input" autocomplete="off" enterkeyhint="done" maxlength="500" data-i18n-aria="notes.text" disabled>
+          <button class="btn btn-primary" id="btnNoteSave" type="button" disabled data-i18n="notes.save">Anota</button>
+          <button class="icon-btn" id="btnNoteCancel" type="button" hidden data-i18n-aria="notes.discard" data-i18n-title="notes.discard">×</button>
+        </div>
+        <ol class="note-recent" id="noteRecent" hidden data-i18n-aria="notes.recent"></ol>
+        <p class="help" data-i18n="notes.help"></p>
+      </section>
       <div class="meters">
         <div class="src-leds" id="srcLeds"></div>
         <div class="audio-meter" data-i18n-aria="meter.aria">
@@ -147,6 +166,8 @@
             <button type="button" data-export="srt" data-i18n="rev.ex.srt"></button>
             <button type="button" data-export="vtt" data-i18n="rev.ex.vtt"></button>
             <button type="button" data-export="ass" data-i18n="rev.ex.ass"></button>
+            <button type="button" data-export="notes-txt" data-i18n="rev.ex.notesTxt"></button>
+            <button type="button" data-export="notes-csv" data-i18n="rev.ex.notesCsv"></button>
           </div>
         </details>
         <button class="btn" id="btnImport" type="button" data-i18n="rev.import">Importa</button>
@@ -184,9 +205,11 @@
       <div class="list-col" id="listCol">
         <div class="list-view" id="listView">
           <div class="filter-tabs" id="filterTabs" role="tablist" data-i18n-aria="rev.filters"></div>
+          <div class="tag-filter" id="tagFilter" role="group" data-i18n-aria="notes.filterAria" hidden></div>
           <div class="list-tools">
             <input type="search" id="eventSearch" class="input input-sm" data-i18n-ph="rev.search" data-i18n-aria="rev.search">
             <button class="btn btn-sm" id="btnAddEvent" type="button" data-i18n="rev.addEvent">Afegeix una ordre</button>
+            <button class="btn btn-sm" id="btnAddNote" type="button" data-i18n="rev.addNote">Afegeix una nota</button>
             <button class="btn btn-sm" id="btnShift" type="button" data-i18n="rev.shift">Ajusta la sincronia</button>
           </div>
           <div class="event-list" id="eventList" tabindex="0" data-i18n-aria="rev.list"></div>
@@ -195,10 +218,10 @@
 
         <form class="edit-view" id="editView" hidden autocomplete="off">
           <div class="edit-head">
-            <h2 data-i18n="edit.title">Edita l'ordre</h2>
+            <h2 id="editTitle" data-i18n="edit.title">Edita l'ordre</h2>
             <span class="edit-flag" id="editFlag"></span>
           </div>
-          <label class="field"><span data-i18n="edit.source">Font</span><select id="editSource" class="input"></select></label>
+          <label class="field osc-only"><span data-i18n="edit.source">Font</span><select id="editSource" class="input"></select></label>
           <label class="field"><span data-i18n="edit.time">Moment al vídeo</span>
             <input id="editTime" class="input input-mono" inputmode="decimal" placeholder="mm:ss.mmm"></label>
           <div class="nudge">
@@ -209,10 +232,13 @@
             <button type="button" class="btn btn-sm" data-nudge="0.1">+0,1 s</button>
           </div>
           <p class="help" id="editTc"></p>
-          <label class="field"><span data-i18n="edit.address">Adreça OSC</span><input id="editAddress" class="input input-mono" spellcheck="false"></label>
-          <label class="field"><span data-i18n="edit.args">Arguments</span><input id="editArgs" class="input input-mono" spellcheck="false" placeholder='"Go+ Exec 201" 1 0.5'></label>
-          <p class="help" data-i18n="edit.argsHelp"></p>
-          <label class="field"><span data-i18n="edit.note">Nota (opcional)</span><input id="editNote" class="input"></label>
+          <div class="field note-only" hidden><span data-i18n="notes.tags">Etiquetes</span><div class="note-tags note-tags-edit" id="editTags" role="group" data-i18n-aria="notes.tags"></div></div>
+          <label class="field note-only" hidden><span data-i18n="notes.text">Text de la nota</span><textarea id="editNoteText" class="input" rows="3" maxlength="500"></textarea></label>
+          <label class="check note-only" hidden><input type="checkbox" id="editNoteRender"><span data-i18n="notes.render">Surt al render</span></label>
+          <label class="field osc-only"><span data-i18n="edit.address">Adreça OSC</span><input id="editAddress" class="input input-mono" spellcheck="false"></label>
+          <label class="field osc-only"><span data-i18n="edit.args">Arguments</span><input id="editArgs" class="input input-mono" spellcheck="false" placeholder='"Go+ Exec 201" 1 0.5'></label>
+          <p class="help osc-only" data-i18n="edit.argsHelp"></p>
+          <label class="field osc-only"><span data-i18n="edit.note">Comentari (opcional)</span><input id="editNote" class="input"></label>
           <p class="help edit-original" id="editOriginal" hidden></p>
           <div class="edit-actions">
             <button type="button" class="btn btn-danger-ghost" id="editDelete" data-i18n="btn.delete">Elimina</button>
@@ -534,6 +560,11 @@
       <label class="check"><input type="checkbox" data-bind="overlay.title"><span data-i18n="osc.title">Nom del projecte</span></label>
     </div>
     <p class="help" data-i18n="r.marksHelp"></p>
+    <div class="render-notes" id="renderNotesBox" hidden>
+      <p class="sub-legend" data-i18n="r.noteTags">Notes que surten al render</p>
+      <div id="renderNoteTags" class="check-grid"></div>
+      <p class="help" data-i18n="r.noteTagsHelp"></p>
+    </div>
   </fieldset>
 
   <div class="render-box">

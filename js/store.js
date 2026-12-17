@@ -25,6 +25,26 @@ export const MANUAL_SOURCE = {
   position: 'top-center', format: 'args', size: 1, opacity: 0.9, duration: 3, maxLines: 1, showTime: false, offsetMs: 0, builtin: true,
 };
 
+/**
+ * Fuente fija de las notas de dirección. Nunca se dibuja en directo (ni en la grabación con marcas):
+ * solo en la revisión y en el render, y solo las notas de las etiquetas elegidas.
+ */
+export const NOTES_SOURCE = {
+  id: 'notes', name: 'Notes', color: '#ECE6D8', textColor: '#14110A', enabled: true, port: '', ipFilter: '', prefix: '',
+  position: 'bottom-left', format: 'args', size: 1, opacity: 0.92, duration: 6, maxLines: 2, showTime: false, offsetMs: 0, builtin: true,
+};
+
+/** La fuente de notas con el nombre en el idioma actual y la posición y duración configuradas */
+export function notesSource() {
+  const n = store.get('notes') || {};
+  return {
+    ...NOTES_SOURCE,
+    name: t('notes.source'),
+    position: n.position || NOTES_SOURCE.position,
+    duration: Number(n.duration) || NOTES_SOURCE.duration,
+  };
+}
+
 /** Fuentes para revisar/renderizar una toma: estilo actual si la fuente sigue existiendo, si no la copia guardada. */
 export function effectiveSources(take, current) {
   const cur = new Map((current || []).map((s) => [s.id, s]));
@@ -32,6 +52,38 @@ export function effectiveSources(take, current) {
   for (const s of (take && take.sources) || []) out.push({ ...s, ...(cur.get(s.id) || {}), enabled: true });
   for (const s of cur.values()) if (!out.some((x) => x.id === s.id)) out.push({ ...s, enabled: true });
   out.push({ ...MANUAL_SOURCE });
+  out.push(notesSource());
+  return out;
+}
+
+/* ---------- Etiquetas de las notas ---------- */
+// [clave del nombre por defecto, color]. El id es la misma clave, así las tomas viejas las reconocen.
+const TAG_DEFAULTS = [
+  ['utileria', '#F0913A'], ['maquinaria', '#4FB0E8'], ['regidoria', '#E85D75'], ['actoral', '#A98BF0'],
+  ['llum', '#F2D649'], ['so', '#3FC79A'], ['vestuari', '#E27BD0'],
+];
+export const MAX_TAGS = 12;
+/** Id para las notas sin etiqueta en los filtros */
+export const NO_TAG = '_none';
+
+export function defaultTags() {
+  return TAG_DEFAULTS.map(([def, color]) => ({ id: def, def, name: '', color }));
+}
+
+/** Nombre visible: el que puso el usuario o el de ejemplo en el idioma actual */
+export function tagName(tag) {
+  if (!tag) return t('tag.unknown');
+  const own = String(tag.name || '').trim();
+  if (own) return own;
+  return tag.def ? t(`tag.${tag.def}`) : t('tag.unnamed');
+}
+
+/** Etiquetas de una toma: nombre y color actuales si la etiqueta sigue existiendo; si no, la copia guardada con la toma */
+export function effectiveTags(take, current) {
+  const cur = new Map((current || []).map((g) => [g.id, g]));
+  const out = [];
+  for (const g of (take && take.tags) || []) out.push({ ...g, ...(cur.get(g.id) || {}) });
+  for (const g of cur.values()) if (!out.some((x) => x.id === g.id)) out.push({ ...g });
   return out;
 }
 
@@ -81,9 +133,11 @@ export function defaults() {
     // Timecode extern: off | artnet | ltc
     tc: { source: 'off', artnetPort: 6454, artnetIp: '', ltcDeviceId: '', ltcChannel: 'auto', rate: 'auto', offsetMs: 0 },
     save: { autoTake: 'off', autoRender: 'off' },
+    // Notas de dirección: etiquetas (nombre y color) y cómo salen en el render
+    notes: { tags: defaultTags(), position: 'bottom-left', duration: 6 },
     render: {
       preset: 'alta', resolution: '1080', fps: 'source', videoBitrate: 10, audioBitrate: 192, mimeType: 'auto',
-      exclude: [], timecode: true, clock: false, title: false,
+      exclude: [], excludeTags: [], timecode: true, clock: false, title: false,
     },
     review: { preroll: 0, autoScroll: true, showOverlay: true },
   };
