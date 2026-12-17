@@ -1,10 +1,10 @@
 // LarrysPiVideoOSC — arrencada i connexió de totes les peces
 import { t, tn, getLang, setLang, applyI18n, locale } from './i18n.js';
 import {
-  $, $$, el, fmtTime, fmtTC, fmtBytes, fmtClock, nowMs, toast, confirmDialog, download, debounce,
+  $, $$, el, fmtTime, fmtTC, fmtBytes, fmtClock, nowMs, toast, confirmDialog, debounce,
   contrastText, formatArgs, extForMime,
 } from './util.js';
-import { store, positions, newSource, MANUAL_SOURCE, effectiveSources } from './store.js';
+import { store, positions, newSource, MANUAL_SOURCE, effectiveSources, effectiveTags, tagName, NO_TAG } from './store.js';
 import { OscClient, matchSource, isIgnored, localNetworkPermission, msgText } from './osc.js';
 import { Media, mediaErrorText } from './media.js';
 import { OverlayModel, drawOverlay } from './overlay.js';
@@ -16,6 +16,7 @@ import * as X from './exporters.js';
 import { isNative } from './native.js';
 import { Timecode } from './timecode.js';
 import { Saver } from './save.js';
+import { NoteTaker, isNote, noteTags, tagMap, overlayHooks, relocalizeTagsDialog } from './notes.js';
 import { fmtFrames, rateLabel } from './tcmath.js';
 
 const osc = new OscClient();
@@ -25,6 +26,7 @@ const media = new Media();
 const recorder = new TakeRecorder();
 const liveModel = new OverlayModel();
 let review = null;
+let notesUi = null; // notes de direcció de la pestanya Gravar
 let currentTab = 'grabar';
 let cameraOn = false;
 let wakeLock = null;
@@ -533,7 +535,7 @@ async function startRecording() {
     await recorder.start({
       stream: media.recordStream(), liveStream, quality: q,
       name: t('take.name', { project, n: prev + 1 }), project,
-      sources: store.get('sources'), width: W, height: H, fps,
+      sources: store.get('sources'), tags: store.get('notes.tags'), width: W, height: H, fps,
       logDuringPause: store.get('osc.logDuringPause'),
       tcSource: store.get('tc.source'),
     });
@@ -544,19 +546,25 @@ async function startRecording() {
   review.activeTakeId = recorder.take.id;
   counts.clear();
   markerN = 0;
+  notesUi.onStart();
   renderLeds();
   requestWakeLock();
 }
 
 async function stopRecording() {
   if (!recorder.active) return;
+  notesUi.commit(); // la nota a mig escriure també es desa
   const res = await recorder.stop();
   releaseWakeLock();
   review.activeTakeId = null;
   if (restartPending) { restartPending = false; restartCamera(); }
   if (!res) return;
-  const n = res.take.events.length;
-  toast(t('toast.takeSaved', { dur: fmtTime(res.take.duration, 1), orders: tn('n.orders', n) }), 'ok', 6000, {
+  const nNotes = res.take.events.filter(isNote).length;
+  const n = res.take.events.length - nNotes;
+  const dur = fmtTime(res.take.duration, 1);
+  const msg = nNotes ? t('toast.takeSavedNotes', { dur, orders: tn('n.orders', n), notes: tn('n.notes', nNotes) })
+    : t('toast.takeSaved', { dur, orders: tn('n.orders', n) });
+  toast(msg, 'ok', 6000, {
     label: t('btn.review'), fn: () => { showTab('revision'); review.refresh(res.take.id); },
   });
   updateStorageLine();
@@ -575,6 +583,7 @@ function updateRecUi() {
   $('#btnPauseLabel').textContent = t(st === 'paused' ? 'rec.btn.resume' : 'rec.btn.pause');
   $('#btnStop').disabled = !(st === 'recording' || st === 'paused');
   $('#btnMarker').disabled = !(st === 'recording' || st === 'paused');
+  if (notesUi) notesUi.updateState();
   $('#tc').dataset.state = st;
   const hud = $('#hudRec');
   hud.hidden = !(st === 'recording' || st === 'paused');
@@ -653,6 +662,7 @@ function updateRenderOptions() {
     });
     return el('label', { class: 'check' }, cb, el('span', { class: 'chip', style: { '--c': s.color, '--tc': s.textColor } }, s.name), take ? `${n}` : '');
   }));
+  renderNoteTagOptions(take, r);
   const est = $('#renderEstimate');
   const btn = $('#btnRender');
   btn.disabled = !take || Boolean(rendering);
@@ -662,6 +672,35 @@ function updateRenderOptions() {
   est.textContent = t('r.estimate', { w, h, size: fmtBytes(bytes), dur: fmtTime(take.duration || 0, 0) });
   const base = X.baseName(take);
   $('#ffmpegCmd').textContent = X.ffmpegCommand(`${base}.${extForMime(take.mimeType)}`, `${base}_${t('file.marks')}.ass`, `${base}_final.mp4`, { audioKbps: Number(r.audioBitrate) || 160 });
+}
+
+/** Render: quins departaments (etiquetes de les notes) surten al vídeo final */
+function renderNoteTagOptions(take, r) {
+  const box = $('#renderNotesBox');
+  const notes = take ? take.events.filter(isNote) : [];
+  if (!notes.length) { box.hidden = true; return; }
+  const tags = effectiveTags(take, store.get('notes.tags'));
+  const map = tagMap(tags);
+  const exclude = new Set(r.excludeTags || []);
+  const counts = new Map();
+  let none = 0;
+  for (const e of notes) {
+    const tg = noteTags(e, map);
+    if (!tg.length) none++;
+    for (const g of tg) counts.set(g.id, (counts.get(g.id) || 0) + 1);
+  }
+  const items = tags.filter((g) => counts.get(g.id)).map((g) => ({ id: g.id, name: tagName(g), color: g.color, n: counts.get(g.id) }));
+  if (none) items.push({ id: NO_TAG, name: t('notes.noTag'), color: '#6A6A6A', n: none });
+  $('#renderNoteTags').replaceChildren(...items.map((it) => {
+    const cb = el('input', { type: 'checkbox', checked: !exclude.has(it.id) });
+    cb.addEventListener('change', () => {
+      const ex = new Set(store.get('render.excludeTags') || []);
+      if (cb.checked) ex.delete(it.id); else ex.add(it.id);
+      store.set('render.excludeTags', [...ex]);
+    });
+    return el('label', { class: 'check' }, cb, el('span', { class: 'chip', style: { '--c': it.color, '--tc': contrastText(it.color) } }, it.name), String(it.n));
+  }));
+  box.hidden = false;
 }
 
 function applyPreset(key) {
@@ -697,6 +736,7 @@ async function startRender() {
   try {
     const out = await renderVideo({
       blob, take, events: take.events, sources, overlay: ov,
+      hooks: overlayHooks(effectiveTags(take, store.get('notes.tags')), new Set(r.excludeTags || [])),
       settings: { ...r, timecode: ov.timecode, clock: ov.clock, title: ov.title },
       title: take.project, clockMs: (sec) => wallClockAt(take, sec), timeLabel: (at) => fmtTime(at, 2),
       extTcAt: ov.extTc && take.tc && take.tc.track && take.tc.track.length
@@ -945,6 +985,8 @@ function relocalize() {
   if (review) review.relocalize();
   if (game) game.relocalize();
   saver.relocalize();
+  if (notesUi) notesUi.render();
+  relocalizeTagsDialog();
   syncBindings('*');
 }
 
@@ -1094,16 +1136,18 @@ function wire() {
     const take = selectedRenderTake();
     if (!take) return;
     const blob = await loadTakeBlob(take, 'clean');
-    if (blob) download(blob, `${X.baseName(take)}.${extForMime(take.mimeType)}`);
+    if (blob) saver.open({ blob, name: `${X.baseName(take)}.${extForMime(take.mimeType)}`, kind: 'take' });
   });
   $('#btnDlAss').addEventListener('click', () => {
     const take = selectedRenderTake();
     if (!take) return;
     const ov = store.get('overlay');
+    const { hide, textOf } = overlayHooks(effectiveTags(take, store.get('notes.tags')), new Set(store.get('render.excludeTags') || []));
     const text = X.toASS(take, effectiveSources(take, store.get('sources')), {
       exclude: new Set(store.get('render.exclude') || []), width: take.width, height: take.height, overlay: ov, timecode: ov.timecode, fps: Number(take.fps) || 30,
+      hide, textOf,
     });
-    download(new Blob([text], { type: 'text/plain;charset=utf-8' }), `${X.baseName(take)}_${t('file.marks')}.ass`);
+    saver.open({ blob: new Blob([text], { type: 'text/plain;charset=utf-8' }), name: `${X.baseName(take)}_${t('file.marks')}.ass`, kind: 'export' });
   });
 
   // Cambios de ajustes
@@ -1136,7 +1180,7 @@ function wire() {
     if (path.startsWith('quality.')) refreshQualityTab();
     if (path === 'osc.demo') { if (store.get('osc.demo')) osc.startDemo(); else osc.stopDemo(); updateLinkUi(); }
     if (path.startsWith('osc.host') || path.startsWith('osc.http') || path === 'osc.protocol') updateLinkUi();
-    if (path.startsWith('render.') && path !== 'render.preset' && path !== 'render.exclude') {
+    if (path.startsWith('render.') && path !== 'render.preset' && path !== 'render.exclude' && path !== 'render.excludeTags') {
       if (['render.resolution', 'render.videoBitrate', 'render.audioBitrate'].includes(path)) {
         const p = RENDER_PRESETS[store.get('render.preset')];
         const r = store.get('render');
@@ -1147,7 +1191,7 @@ function wire() {
       }
       updateRenderOptions();
     }
-    if (path === 'render.exclude' || path === 'overlay.timecode') updateRenderOptions();
+    if (path === 'render.exclude' || path === 'render.excludeTags' || path === 'overlay.timecode' || path.startsWith('notes')) updateRenderOptions();
     if (path.startsWith('tc.')) renderTcTab();
   });
 
@@ -1161,6 +1205,8 @@ function wire() {
       else if (k === 'p' || e.key === ' ') { if (recorder.state === 'paused') recorder.resume(); else if (recorder.state === 'recording') recorder.pause(); e.preventDefault(); }
       else if (e.key === 'S') { stopRecording(); e.preventDefault(); }
       else if (k === 'm') { addMarker(); e.preventDefault(); }
+      else if (k === 'n') { notesUi.focusText(); e.preventDefault(); }
+      else if (/^[1-9]$/.test(e.key)) { notesUi.toggleIndex(Number(e.key) - 1); e.preventDefault(); }
     } else if (currentTab === 'revision' && review.onKey(e)) e.preventDefault();
   });
 
@@ -1280,7 +1326,8 @@ async function init() {
   bindInputs();
   await storage.init();
   review = new Review();
-  review.addEventListener('save', (e) => saver.open({ ...e.detail, kind: 'take' }));
+  review.addEventListener('save', (e) => saver.open({ kind: 'take', ...e.detail }));
+  notesUi = new NoteTaker({ recorder, timecode });
   review.addEventListener('takes', () => { if (currentTab === 'render') refreshRenderTab(); });
   wire();
   await osc.detectBridgeOrigin();
@@ -1307,7 +1354,7 @@ async function init() {
   review.refresh();
   requestAnimationFrame(liveLoop);
   // Para pruebas y depuración desde la consola
-  window.larryspi = { store, osc, media, recorder, review, storage, timecode, saver };
+  window.larryspi = { store, osc, media, recorder, review, storage, timecode, saver, notes: notesUi, liveModel };
 }
 
 init().catch((err) => {

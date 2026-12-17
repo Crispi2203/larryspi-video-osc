@@ -1,9 +1,10 @@
 // Revisión: reproductor con marcas sincronizadas, lista de órdenes (Todas / por fuente), salto al instante exacto y edición
 import {
   $, $$, el, fmtTime, fmtTC, formatArgs, parseArgsText, parseTime, escapeHtml, toast, confirmDialog,
-  promptDialog, download, fmtBytes, fmtDate, debounce, clamp, uid, extForMime,
+  promptDialog, fmtBytes, fmtDate, debounce, clamp, uid, extForMime, contrastText,
 } from './util.js';
-import { store, effectiveSources } from './store.js';
+import { store, effectiveSources, effectiveTags, tagName, NO_TAG } from './store.js';
+import { NOTE_SOURCE, isNote, noteText, noteTags, noteLine, noteShown, tagMap, overlayHooks } from './notes.js';
 import { storage } from './storage.js';
 import { loadTakeBlob, wallClockAt } from './recorder.js';
 import { OverlayModel, drawOverlay } from './overlay.js';
@@ -82,8 +83,12 @@ export class Review extends EventTarget {
     this.sources = [];
     this.srcMap = new Map();
     this.filter = 'all';
+    this.tagFilter = null; // amb el filtre «Notes»: només les d'aquesta etiqueta
     this.query = '';
     this.filtered = [];
+    this.tags = [];
+    this.tagMap = new Map();
+    this.editTags = new Set();
     this.fps = 30;
     this.duration = 0;
     this.activeTakeId = null;
@@ -140,6 +145,9 @@ export class Review extends EventTarget {
   relocalize() {
     this.renderTakeOptions();
     if (!this.take) return;
+    this.refreshSources(); // el nom de la font «Notes» i els de les etiquetes d'exemple canvien d'idioma
+    this.model.setEvents(this.take.events, (e) => e.t);
+    this.drawFrame();
     this.renderVersions();
     this.renderMeta();
     this.renderFilterTabs();
@@ -147,6 +155,8 @@ export class Review extends EventTarget {
     if (this.editing) {
       const ev = this.editing;
       $('#editFlag').textContent = this.editIsNew ? tr('edit.new') : ev.edited ? tr('edit.edited') : '';
+      $('#editTitle').textContent = this.editTitle();
+      if (isNote(ev)) this.renderEditTags();
       const none = $('#editSource option[value=""]');
       if (none) none.textContent = tr('edit.unassigned');
       this.renderOriginal(ev);
@@ -167,6 +177,7 @@ export class Review extends EventTarget {
     this.refreshSources();
     take.events.sort((a, b) => a.t - b.t);
     this.filter = 'all';
+    this.tagFilter = null;
     this.renderVersions();
     this.renderMeta();
     this.rebuild();
@@ -177,6 +188,18 @@ export class Review extends EventTarget {
     if (!this.take) return;
     this.sources = effectiveSources(this.take, store.get('sources'));
     this.srcMap = new Map(this.sources.map((s) => [s.id, s]));
+    this.tags = effectiveTags(this.take, store.get('notes.tags'));
+    this.tagMap = tagMap(this.tags);
+  }
+
+  /** Notes que no surten al render: per etiqueta (pestanya Render), una a una (l'ull) o totes (font Notes desmarcada) */
+  noteHooks() {
+    return overlayHooks(this.tagMap, new Set(store.get('render.excludeTags') || []));
+  }
+
+  noteRendered(ev) {
+    if ((store.get('render.exclude') || []).includes(NOTE_SOURCE)) return false;
+    return noteShown(ev, new Set(store.get('render.excludeTags') || []));
   }
 
   renderVersions() {
@@ -192,13 +215,15 @@ export class Review extends EventTarget {
 
   renderMeta() {
     const t = this.take;
-    const n = t.events.length;
+    const notes = t.events.filter(isNote).length;
+    const n = t.events.length - notes;
     const res = t.width && t.height ? `${t.width}×${t.height}` : '';
     const range = this.tcTrack ? trackRange(this.tcTrack, t.duration) : null;
     $('#takeMeta').replaceChildren(...[
       [tr('rev.meta.dur'), fmtTime(t.duration || 0, 1)],
       [tr('rev.meta.image'), [res, t.fps ? `${Math.round(t.fps)} fps` : ''].filter(Boolean).join(', ')],
       [tr('rev.meta.orders'), String(n)],
+      [tr('rev.meta.notes'), notes ? String(notes) : ''],
       [tr('rev.meta.tc'), range ? `${fmtFrames(range.from.frames, range.from.rate)} – ${fmtFrames(range.to.frames, range.to.rate)}` : ''],
       [tr('rev.meta.size'), t.size ? fmtBytes(t.size) : ''],
     ].filter(([, v]) => v).map(([k, v]) => el('span', {}, `${k} `, el('b', {}, v))));
@@ -268,6 +293,30 @@ export class Review extends EventTarget {
       type: 'button', role: 'tab', 'aria-selected': String(t.id === this.filter), dataset: { filter: t.id },
       style: t.color ? { '--c': t.color } : null,
     }, t.color ? el('span', { class: 'sw' }) : null, t.label, el('span', { class: 'n' }, String(t.n)))));
+    this.renderTagFilter();
+  }
+
+  /** Amb el filtre «Notes»: una fila d'etiquetes per veure només les d'un departament */
+  renderTagFilter() {
+    const box = $('#tagFilter');
+    const notes = this.take ? this.take.events.filter(isNote) : [];
+    if (this.filter !== NOTE_SOURCE || !notes.length) { box.hidden = true; this.tagFilter = null; return; }
+    const counts = new Map();
+    let none = 0;
+    for (const e of notes) {
+      const tg = noteTags(e, this.tagMap);
+      if (!tg.length) none++;
+      for (const g of tg) counts.set(g.id, (counts.get(g.id) || 0) + 1);
+    }
+    const items = [{ id: '', label: tr('notes.filterAll'), n: notes.length }];
+    for (const g of this.tags) if (counts.get(g.id)) items.push({ id: g.id, label: tagName(g), n: counts.get(g.id), color: g.color });
+    if (none) items.push({ id: NO_TAG, label: tr('notes.noTag'), n: none, color: NONE_COLOR });
+    if (this.tagFilter && !items.some((it) => it.id === this.tagFilter)) this.tagFilter = null;
+    box.replaceChildren(...items.map((it) => el('button', {
+      type: 'button', dataset: { tag: it.id }, 'aria-pressed': String(it.id === (this.tagFilter || '')),
+      style: it.color ? { '--c': it.color } : null,
+    }, it.color ? el('span', { class: 'sw' }) : null, it.label, el('span', { class: 'n' }, String(it.n)))));
+    box.hidden = false;
   }
 
   applyFilter() {
@@ -275,8 +324,13 @@ export class Review extends EventTarget {
     this.filtered = this.take.events.filter((e) => {
       if (this.filter === 'none' && this.sourceOf(e)) return false;
       if (this.filter !== 'all' && this.filter !== 'none' && e.sourceId !== this.filter) return false;
+      if (this.filter === NOTE_SOURCE && this.tagFilter) {
+        if (this.tagFilter === NO_TAG) { if (noteTags(e, this.tagMap).length) return false; }
+        else if (!(e.tags || []).includes(this.tagFilter)) return false;
+      }
       if (q) {
-        const hay = `${e.address} ${formatArgs(e.args)} ${e.note || ''} ${(this.sourceOf(e) || {}).name || ''}`.toLowerCase();
+        const extra = isNote(e) ? noteLine(e, this.tagMap) : '';
+        const hay = `${e.address} ${formatArgs(e.args)} ${e.note || ''} ${(this.sourceOf(e) || {}).name || ''} ${extra}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -287,6 +341,7 @@ export class Review extends EventTarget {
   }
 
   renderRow(row, ev) {
+    if (isNote(ev)) { this.renderNoteRow(row, ev); return; }
     const s = this.sourceOf(ev);
     row.className = 'vl-row'
       + (ev.id === this.currentId ? ' is-current' : '')
@@ -304,6 +359,41 @@ export class Review extends EventTarget {
         <span class="ev-text">${escapeHtml(ev.address)}${args ? ` <span class="args">${escapeHtml(args)}</span>` : ''}${ev.note ? ` <span class="args">// ${escapeHtml(ev.note)}</span>` : ''}</span>
       </button>
       <button class="ev-edit" type="button" data-edit="${ev.id}" aria-label="${escapeHtml(tr('rev.editAria', { t: fmtTime(ev.t) }))}">${EDIT_ICON}</button>`;
+  }
+
+  /** Fila d'una nota: etiquetes amb el seu color, el text i l'ull per treure-la del render */
+  renderNoteRow(row, ev) {
+    const tags = noteTags(ev, this.tagMap);
+    const shown = this.noteRendered(ev);
+    row.className = 'vl-row vl-note'
+      + (ev.id === this.currentId ? ' is-current' : '')
+      + (ev.id === this.selectedId ? ' is-selected' : '')
+      + (shown ? '' : ' is-off');
+    row.style.setProperty('--c', tags[0] ? tags[0].color : NONE_COLOR);
+    const chips = tags.length
+      ? tags.map((g) => `<span class="chip" style="--c:${escapeHtml(g.color)};--tc:${escapeHtml(contrastText(g.color))}">${escapeHtml(tagName(g))}</span>`).join('')
+      : `<span class="chip chip-none">${escapeHtml(tr('notes.noTag'))}</span>`;
+    const flags = [ev.edited ? tr('rev.flag.edited') : '', ev.paused ? tr('rev.flag.paused') : '', shown ? '' : tr('notes.notRendered')].filter(Boolean).join(', ');
+    const tc = this.extTc(ev.t);
+    const text = noteText(ev);
+    const vis = tr(ev.hidden ? 'notes.visOff' : 'notes.visOn');
+    row.innerHTML = `
+      <button class="ev-main" type="button" data-id="${ev.id}" title="${escapeHtml(tr('rev.goTo', { t: fmtTime(ev.t) }))}">
+        <span class="ev-line1"><span class="ev-time">${fmtTime(ev.t)}</span>${tc ? `<span class="ev-tc">${tc.text}</span>` : ''}<span class="ev-chips">${chips}</span>${flags ? `<span class="ev-flag">${escapeHtml(flags)}</span>` : ''}</span>
+        <span class="ev-text ev-note">${text ? escapeHtml(text) : `<span class="args">${escapeHtml(tr('notes.empty'))}</span>`}</span>
+      </button>
+      <button class="ev-vis" type="button" data-vis="${ev.id}" aria-pressed="${String(!ev.hidden)}" aria-label="${escapeHtml(vis)}" title="${escapeHtml(vis)}"><svg aria-hidden="true"><use href="#${ev.hidden ? 'i-eye-off' : 'i-eye'}"/></svg></button>
+      <button class="ev-edit" type="button" data-edit="${ev.id}" aria-label="${escapeHtml(tr('rev.editAria', { t: fmtTime(ev.t) }))}">${EDIT_ICON}</button>`;
+  }
+
+  /** L'ull d'una nota: surt o no al render (i a les marques de la revisió) */
+  toggleHidden(ev) {
+    if (ev.hidden) delete ev.hidden;
+    else ev.hidden = true;
+    this.model.setEvents(this.take.events, (e) => e.t);
+    this.list.update(true);
+    this.drawFrame();
+    this.persist();
   }
 
   /** Timecode extern en el segon t del vídeo → { text, tag, frames, rate } o null */
@@ -400,6 +490,7 @@ export class Review extends EventTarget {
     if (this.version === 'clean' && store.get('review.showOverlay')) {
       const ov = store.get('overlay');
       drawOverlay(this.octx, c.width, c.height, {
+        ...this.noteHooks(),
         time: t, model: this.model, sources: this.sources, overlay: ov, fps: this.fps,
         extTc: ov.extTc ? ext : null,
         exclude: new Set(store.get('render.exclude') || []),
@@ -450,7 +541,8 @@ export class Review extends EventTarget {
         const s = this.sourceOf(e);
         const lane = s ? laneOf.get(s.id) : lanes.length;
         const x = Math.round((e.t / dur) * W);
-        g.fillStyle = s ? s.color : NONE_COLOR;
+        const first = isNote(e) ? noteTags(e, this.tagMap)[0] : null;
+        g.fillStyle = first ? first.color : s ? s.color : NONE_COLOR;
         g.fillRect(x, pad + lane * laneH + 1, Math.max(1, Math.round(dpr * 1.5)), Math.max(2, laneH - 2));
       }
     }
@@ -469,6 +561,16 @@ export class Review extends EventTarget {
     this.selectedId = ev.id;
     this.video.pause();
     this.seekTo(ev.t);
+    const note = isNote(ev);
+    $$('#editView .osc-only').forEach((n) => { n.hidden = note; });
+    $$('#editView .note-only').forEach((n) => { n.hidden = !note; });
+    $('#editTitle').textContent = this.editTitle();
+    if (note) {
+      this.editTags = new Set(ev.tags || []);
+      this.renderEditTags();
+      $('#editNoteText').value = noteText(ev);
+      $('#editNoteRender').checked = !ev.hidden;
+    }
     const sel = $('#editSource');
     sel.replaceChildren(
       ...this.sources.map((s) => el('option', { value: s.id }, s.name)),
@@ -486,7 +588,20 @@ export class Review extends EventTarget {
     this.updateEditTc();
     $('#listView').hidden = true;
     $('#editView').hidden = false;
-    $('#editAddress').focus({ preventScroll: true });
+    (note ? $('#editNoteText') : $('#editAddress')).focus({ preventScroll: true });
+  }
+
+  editTitle() {
+    if (!this.editing || !isNote(this.editing)) return tr('edit.title');
+    return tr(this.editIsNew ? 'notes.newTitle' : 'notes.editTitle');
+  }
+
+  /** Etiquetes de la nota que s'edita: totes les de la presa i les actuals, activades o no */
+  renderEditTags() {
+    $('#editTags').replaceChildren(...this.tags.map((g) => el('button', {
+      type: 'button', class: 'tagbtn', dataset: { tag: g.id }, 'aria-pressed': String(this.editTags.has(g.id)),
+      style: { '--c': g.color, '--tc': contrastText(g.color) },
+    }, el('span', { class: 'dot', 'aria-hidden': 'true' }), tagName(g))));
   }
 
   renderOriginal(ev) {
@@ -494,7 +609,8 @@ export class Review extends EventTarget {
     if (ev.original) {
       orig.hidden = false;
       const os = this.srcMap.get(ev.original.sourceId);
-      orig.textContent = tr('edit.original', { text: `${fmtTime(ev.original.t)}  ${os ? os.name + '  ' : ''}${ev.original.address} ${formatArgs(ev.original.args)}` });
+      const what = isNote(ev) ? noteLine(ev.original, this.tagMap) : `${os ? os.name + '  ' : ''}${ev.original.address} ${formatArgs(ev.original.args)}`;
+      orig.textContent = tr('edit.original', { text: `${fmtTime(ev.original.t)}  ${what}` });
     } else orig.hidden = true;
   }
 
@@ -528,6 +644,7 @@ export class Review extends EventTarget {
     if (!ev) return;
     const t = parseTime($('#editTime').value, this.fps);
     if (!Number.isFinite(t) || t < 0) { toast(tr('edit.checkTime'), 'error'); return; }
+    if (isNote(ev)) { this.saveNoteEdit(ev, t); return; }
     const address = $('#editAddress').value.trim() || '/';
     if (!address.startsWith('/')) { toast(tr('edit.badAddress'), 'error'); return; }
     const next = {
@@ -545,6 +662,33 @@ export class Review extends EventTarget {
     Object.assign(ev, next);
     if (note) ev.note = note; else delete ev.note;
     if (!this.editIsNew && changed) ev.edited = true;
+    if (this.editIsNew) this.take.events.push(ev);
+    this.closeEdit();
+    this.rebuild();
+    this.renderMeta();
+    this.persist();
+    this.seekTo(ev.t);
+    const idx = this.filtered.indexOf(ev);
+    if (idx >= 0) this.list.scrollToIndex(idx);
+    toast(tr(this.editIsNew ? 'edit.added' : changed ? 'edit.updated' : 'edit.noChanges'), 'ok', 2200);
+  }
+
+  saveNoteEdit(ev, t) {
+    const text = $('#editNoteText').value.trim();
+    const tags = this.tags.filter((g) => this.editTags.has(g.id)).map((g) => g.id);
+    if (!text && !tags.length) { toast(tr('notes.emptyErr'), 'error'); return; }
+    const next = { t: clamp(t, 0, this.duration || t), args: text ? [{ t: 's', v: text }] : [], tags };
+    const changed = next.t !== ev.t || JSON.stringify(next.args) !== JSON.stringify(ev.args || [])
+      || JSON.stringify(next.tags) !== JSON.stringify(ev.tags || []);
+    if (!this.editIsNew && changed && !ev.original) {
+      ev.original = { t: ev.t, sourceId: ev.sourceId, address: ev.address, args: ev.args, tags: (ev.tags || []).slice() };
+    }
+    Object.assign(ev, next, { sourceId: NOTE_SOURCE, address: '/nota' });
+    if ($('#editNoteRender').checked) delete ev.hidden; else ev.hidden = true;
+    if (!this.editIsNew && changed) ev.edited = true;
+    // La presa es queda una còpia de les etiquetes que fa servir (per si després s'esborren o es canvien)
+    const own = this.take.tags || (this.take.tags = []);
+    for (const id of tags) if (!own.some((g) => g.id === id) && this.tagMap.has(id)) own.push({ ...this.tagMap.get(id) });
     if (this.editIsNew) this.take.events.push(ev);
     this.closeEdit();
     this.rebuild();
@@ -602,6 +746,14 @@ export class Review extends EventTarget {
     this.openEdit(ev, true);
   }
 
+  /** Nota nova a la posició del vídeo (amb l'etiqueta del filtre, si n'hi ha) */
+  addNoteNow() {
+    if (!this.take) return;
+    const tag = this.tagFilter && this.tagFilter !== NO_TAG ? [this.tagFilter] : [];
+    const ev = { id: uid(), t: this.video.currentTime || 0, sourceId: NOTE_SOURCE, address: '/nota', args: [], tags: tag, wall: null };
+    this.openEdit(ev, true);
+  }
+
   editCurrent() {
     const ev = this.findEvent(this.selectedId) || this.findEvent(this.currentId);
     if (ev) this.openEdit(ev);
@@ -627,16 +779,23 @@ export class Review extends EventTarget {
     const t = this.take;
     const name = X.baseName(t);
     const exclude = new Set(store.get('render.exclude') || []);
+    const exTags = new Set(store.get('render.excludeTags') || []);
+    const { hide, textOf } = this.noteHooks();
     const ov = store.get('overlay');
+    const orders = tr('file.orders');
+    const notes = tr('file.notes');
     const map = {
-      json: () => [X.toProjectJSON(t, this.sources), 'application/json', 'json'],
-      csv: () => [X.toCSV(t, this.sources), 'text/csv', 'csv'],
-      srt: () => [X.toSRT(t, this.sources, exclude), 'application/x-subrip', 'srt'],
-      vtt: () => [X.toVTT(t, this.sources, exclude), 'text/vtt', 'vtt'],
-      ass: () => [X.toASS(t, this.sources, { exclude, width: this.overlay.width, height: this.overlay.height, overlay: ov, timecode: ov.timecode, fps: this.fps }), 'text/plain', 'ass'],
+      json: () => [X.toProjectJSON(t, this.sources, this.tags), 'application/json', 'json', orders],
+      csv: () => [X.toCSV(t, this.sources, this.tags), 'text/csv', 'csv', orders],
+      srt: () => [X.toSRT(t, this.sources, exclude, { hide, textOf }), 'application/x-subrip', 'srt', orders],
+      vtt: () => [X.toVTT(t, this.sources, exclude, { hide, textOf }), 'text/vtt', 'vtt', orders],
+      ass: () => [X.toASS(t, this.sources, { exclude, width: this.overlay.width, height: this.overlay.height, overlay: ov, timecode: ov.timecode, fps: this.fps, hide, textOf }), 'text/plain', 'ass', orders],
+      'notes-txt': () => [X.toNotesTXT(t, this.tags), 'text/plain', 'txt', notes],
+      'notes-csv': () => [X.toNotesCSV(t, this.tags, exTags), 'text/csv', 'csv', notes],
     };
-    const [text, type, ext] = map[kind]();
-    download(new Blob([text], { type: `${type};charset=utf-8` }), `${name}_${tr('file.orders')}.${ext}`);
+    const [text, type, ext, suffix] = map[kind]();
+    // Mateixa finestra «Desa o envia» que els vídeos: dispositiu, carpeta, pont, núvol o compartir
+    this.emit('save', { blob: new Blob([text], { type: `${type};charset=utf-8` }), name: `${name}_${suffix}.${ext}`, kind: 'export' });
   }
 
   async rename() {
@@ -696,6 +855,7 @@ export class Review extends EventTarget {
       size: videoFile.size,
       events: ((meta && meta.events) || []).map((e) => ({ ...e, id: e.id || uid() })),
       sources: (meta && meta.sources) || store.get('sources'),
+      tags: (meta && meta.tags) || [],
       segments: mt.segments || [],
       startedAtWall: mt.startedAtWall || null,
       tc: mt.tc && Array.isArray(mt.tc.track) ? mt.tc : null,
@@ -738,6 +898,14 @@ export class Review extends EventTarget {
       if (!b) return;
       this.filter = b.dataset.filter;
       $$('#filterTabs button').forEach((x) => x.setAttribute('aria-selected', String(x === b)));
+      this.renderTagFilter();
+      this.applyFilter();
+    });
+    $('#tagFilter').addEventListener('click', (e) => {
+      const b = e.target.closest('button[data-tag]');
+      if (!b) return;
+      this.tagFilter = b.dataset.tag || null;
+      this.renderTagFilter();
       this.applyFilter();
     });
     $('#eventSearch').addEventListener('input', debounce((e) => { this.query = e.target.value; this.applyFilter(); }, 150));
@@ -746,6 +914,8 @@ export class Review extends EventTarget {
     const listEl = $('#eventList');
     ['wheel', 'touchstart', 'pointerdown'].forEach((t) => listEl.addEventListener(t, () => { this.userScrollAt = performance.now(); }, { passive: true }));
     listEl.addEventListener('click', (e) => {
+      const vis = e.target.closest('[data-vis]');
+      if (vis) { const ev = this.findEvent(vis.dataset.vis); if (ev) this.toggleHidden(ev); return; }
       const edit = e.target.closest('[data-edit]');
       if (edit) { const ev = this.findEvent(edit.dataset.edit); if (ev) this.openEdit(ev); return; }
       const main = e.target.closest('[data-id]');
@@ -759,6 +929,14 @@ export class Review extends EventTarget {
     });
 
     $('#btnAddEvent').addEventListener('click', () => this.addEventNow());
+    $('#btnAddNote').addEventListener('click', () => this.addNoteNow());
+    $('#editTags').addEventListener('click', (e) => {
+      const b = e.target.closest('button[data-tag]');
+      if (!b) return;
+      const id = b.dataset.tag;
+      if (this.editTags.has(id)) this.editTags.delete(id); else this.editTags.add(id);
+      b.setAttribute('aria-pressed', String(this.editTags.has(id)));
+    });
     $('#tcTools').addEventListener('submit', (e) => { e.preventDefault(); this.gotoTc($('#gotoTc').value); });
     $('#btnShift').addEventListener('click', () => {
       const sel = $('#shiftSource');
@@ -809,7 +987,15 @@ export class Review extends EventTarget {
 
     store.on('sources', () => { if (this.take) { this.refreshSources(); this.rebuild(); this.drawFrame(); } });
     store.on('overlay', () => this.drawFrame());
-    store.on('render.exclude', () => this.drawFrame());
+    store.on('render.exclude', () => { this.list.update(true); this.drawFrame(); });
+    store.on('render.excludeTags', () => { this.list.update(true); this.drawFrame(); });
+    store.on('notes', () => {
+      if (!this.take) return;
+      this.refreshSources();
+      this.rebuild();
+      this.drawFrame();
+      if (this.editing && isNote(this.editing)) this.renderEditTags();
+    });
     store.on('review.showOverlay', () => this.drawFrame());
   }
 
@@ -826,6 +1012,7 @@ export class Review extends EventTarget {
       case 'l': this.step(5); return true;
       case 'e': this.editCurrent(); return true;
       case 'n': this.addEventNow(); return true;
+      case 'a': this.addNoteNow(); return true;
       default: return false;
     }
   }

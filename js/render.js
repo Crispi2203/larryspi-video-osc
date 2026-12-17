@@ -76,10 +76,12 @@ export async function renderVideo(opts) {
     const model = new OverlayModel();
     model.setEvents(opts.events, (e) => e.t);
     const exclude = new Set(settings.exclude || []);
+    const hooks = opts.hooks || {}; // notes: quines surten, amb quin text i color
 
     const draw = (t) => {
       ctx.drawImage(video, 0, 0, w, h);
       drawOverlay(ctx, w, h, {
+        ...hooks,
         time: t, model, sources, overlay, fps, exclude,
         timecode: settings.timecode, clock: settings.clock, clockMs: opts.clockMs,
         showTitle: settings.title, title: opts.title,
