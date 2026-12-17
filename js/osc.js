@@ -178,7 +178,7 @@ export class OscClient extends EventTarget {
         this.scheduleReconnect();
       }
     };
-    this.send({ type: 'hello', client: 'LarrysPiVideoOSC', version: '1.3.0' });
+    this.send({ type: 'hello', client: 'LarrysPiVideoOSC', version: '1.4.0' });
     this.sendPorts();
     this.startPing();
     this.setStatus('on', 'osc.st.connected');
@@ -269,6 +269,23 @@ export class OscClient extends EventTarget {
         this.emit('osc', { ...m, ts, arrival });
         break;
       }
+      case 'tc': {
+        // Timecode (Art-Net o LTC del mòbil): mateixa correcció de rellotge que l'OSC
+        const arrival = nowMs();
+        let ts = arrival;
+        if (this.samples.length && Number.isFinite(m.ts)) {
+          const corrected = m.ts - this.offset;
+          if (Math.abs(corrected - arrival) < 2000) ts = Math.min(corrected, arrival);
+        }
+        this.emit('tc', { ...m, ts, arrival });
+        break;
+      }
+      case 'artnet':
+        this.emit('artnet', m);
+        break;
+      case 'ltc':
+        this.emit('ltc', m);
+        break;
       case 'raw':
         this.emit('raw', m);
         break;

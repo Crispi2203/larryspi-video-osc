@@ -19,6 +19,15 @@ export class Media extends EventTarget {
     this.mixGainNode = null;
     this.meterBuf = null;
     this.error = null;
+    this.ltcExclude = null; // canal (0 o 1) que porta LTC i no s'ha de gravar
+  }
+
+  /** Torna true si ha canviat (cal refer el gràfic d'àudio) */
+  setLtcExclude(ch) {
+    const v = ch === 0 || ch === 1 ? ch : null;
+    if (v === this.ltcExclude) return false;
+    this.ltcExclude = v;
+    return true;
   }
 
   emit(type, detail) { this.dispatchEvent(new CustomEvent(type, { detail })); }
@@ -97,7 +106,21 @@ export class Media extends EventTarget {
     const src = ac.createMediaStreamSource(new MediaStream([this.rawAudio]));
     this.gainNode = ac.createGain();
     this.gainNode.gain.value = Number(a.gain) || 1;
-    src.connect(this.gainNode);
+    // Si un canal porta el LTC, al vídeo només hi va l'altre (als dos costats)
+    const st = this.rawAudio.getSettings ? this.rawAudio.getSettings() : {};
+    const excl = this.ltcExclude !== null && (Number(st.channelCount) || 1) >= 2 ? this.ltcExclude : null;
+    if (excl !== null) {
+      const split = ac.createChannelSplitter(2);
+      const merge = ac.createChannelMerger(2);
+      src.connect(split);
+      const keep = excl === 0 ? 1 : 0;
+      split.connect(merge, keep, 0);
+      split.connect(merge, keep, 1);
+      merge.connect(this.gainNode);
+      this.nodes.push(split, merge);
+    } else {
+      src.connect(this.gainNode);
+    }
     const mixBus = ac.createGain();
     this.gainNode.connect(mixBus);
     this.nodes.push(src, this.gainNode, mixBus);
@@ -128,7 +151,7 @@ export class Media extends EventTarget {
     this.meterBuf = new Float32Array(this.analyser.fftSize);
 
     // Con ganancia 1 y sin mezcla se graba la pista original (más fiable en móviles)
-    const needsGraph = Math.abs((Number(a.gain) || 1) - 1) > 0.001 || Boolean(this.mixStream);
+    const needsGraph = Math.abs((Number(a.gain) || 1) - 1) > 0.001 || Boolean(this.mixStream) || excl !== null;
     this.recAudioTrack = needsGraph ? dest.stream.getAudioTracks()[0] : this.rawAudio;
     if (ac.state === 'suspended') ac.resume().catch(() => {});
   }

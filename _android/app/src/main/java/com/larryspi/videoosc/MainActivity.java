@@ -30,6 +30,8 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * LarrysPiVideoOSC per a Android: la mateixa app web (assets/www) dins d'un WebView,
@@ -40,9 +42,12 @@ public class MainActivity extends Activity {
     static final String START_URL = "https://" + HOST + "/www/index.html";
     private static final int REQ_MEDIA = 1;
     private static final int REQ_FILE = 2;
+    private static final int REQ_LTC = 3;
 
     private WebView web;
     private OscReceiver osc;
+    private ArtNetTc artnet;
+    private LtcReader ltc;
     private FileSaver saver;
     private PermissionRequest pendingPermission;
     private ValueCallback<Uri[]> fileCallback;
@@ -70,6 +75,8 @@ public class MainActivity extends Activity {
         s.setCacheMode(WebSettings.LOAD_NO_CACHE);
 
         osc = new OscReceiver(this, web);
+        artnet = new ArtNetTc(this, web, osc);
+        ltc = new LtcReader(this, web, osc);
         saver = new FileSaver(this);
         web.addJavascriptInterface(new NativeBridge(), "LarrysPiNative");
         web.setWebViewClient(new AssetClient());
@@ -238,6 +245,10 @@ public class MainActivity extends Activity {
     @Override
     public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
         super.onRequestPermissionsResult(code, permissions, results);
+        if (code == REQ_LTC) {
+            ltc.permissionResult(granted(Manifest.permission.RECORD_AUDIO));
+            return;
+        }
         if (code != REQ_MEDIA || pendingPermission == null) return;
         PermissionRequest request = pendingPermission;
         pendingPermission = null;
@@ -273,6 +284,8 @@ public class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         osc.closeAll();
+        artnet.close();
+        ltc.stop();
         web.destroy();
         super.onDestroy();
     }
@@ -284,6 +297,17 @@ public class MainActivity extends Activity {
     }
 
     /* ------------------------------ Pont JavaScript ------------------------------ */
+
+    private static int jsonInt(String json, String key, int fallback) {
+        if (json == null) return fallback;
+        Matcher m = Pattern.compile("\"" + key + "\"\\s*:\\s*(-?\\d+)").matcher(json);
+        if (!m.find()) return fallback;
+        try {
+            return Integer.parseInt(m.group(1));
+        } catch (NumberFormatException e) {
+            return fallback;
+        }
+    }
 
     private final class NativeBridge {
         @JavascriptInterface
@@ -304,6 +328,37 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public String sendUdp(String host, int port, String base64) {
             return osc.sendUdp(host, port, base64);
+        }
+
+        /** Timecode Art-Net: {"on":true,"port":6454} */
+        @JavascriptInterface
+        public String artnet(String json) {
+            boolean on = json != null && json.matches("(?s).*\"on\"\\s*:\\s*true.*");
+            return artnet.configure(on, jsonInt(json, "port", 6454));
+        }
+
+        /** Entrades d'àudio per al LTC */
+        @JavascriptInterface
+        public String audioInputs() {
+            return LtcReader.inputsJson(MainActivity.this);
+        }
+
+        /** LTC: {"deviceId":0,"channel":"auto"} (deviceId 0 = automàtic, la targeta USB si n'hi ha) */
+        @JavascriptInterface
+        public String ltcStart(String json) {
+            String channel = "auto";
+            Matcher m = Pattern.compile("\"channel\"\\s*:\\s*\"?(\\w+)\"?").matcher(json == null ? "" : json);
+            if (m.find()) channel = m.group(1);
+            String st = ltc.start(jsonInt(json, "deviceId", 0), channel);
+            if (ltc.needsPermission()) {
+                runOnUiThread(() -> requestPermissions(new String[] {Manifest.permission.RECORD_AUDIO}, REQ_LTC));
+            }
+            return st;
+        }
+
+        @JavascriptInterface
+        public String ltcStop() {
+            return ltc.stop();
         }
 
         @JavascriptInterface

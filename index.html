@@ -59,6 +59,7 @@
     <button role="tab" id="t-camara" data-tab="camara" aria-controls="tab-camara" aria-selected="false" data-i18n="tab.camara">Càmera</button>
     <button role="tab" id="t-audio" data-tab="audio" aria-controls="tab-audio" aria-selected="false" data-i18n="tab.audio">Àudio</button>
     <button role="tab" id="t-osc" data-tab="osc" aria-controls="tab-osc" aria-selected="false" data-i18n="tab.osc">OSC</button>
+    <button role="tab" id="t-timecode" data-tab="timecode" aria-controls="tab-timecode" aria-selected="false" data-i18n="tab.timecode">Timecode</button>
     <button role="tab" id="t-calidad" data-tab="calidad" aria-controls="tab-calidad" aria-selected="false" data-i18n="tab.calidad">Qualitat</button>
     <button role="tab" id="t-render" data-tab="render" aria-controls="tab-render" aria-selected="false" data-i18n="tab.render">Render</button>
   </nav>
@@ -95,6 +96,7 @@
     <div class="rec-deck">
       <div class="tc-block">
         <div class="tc" id="tc" data-i18n-aria="rec.tcLabel" aria-label="Temps de gravació">00:00:00:00</div>
+        <button class="tc-ext" id="tcExt" type="button" hidden data-state="waiting" data-i18n-aria="rec.tcExt"><span class="tc-ext-tag" id="tcExtTag">TC</span><span class="tc-ext-digits" id="tcExtDigits">--:--:--:--</span></button>
         <div class="tc-state" id="recState">Llesta per gravar</div>
       </div>
       <div class="transport">
@@ -171,6 +173,11 @@
           </select>
           <label class="check check-sm"><input type="checkbox" id="showOverlay" data-bind="review.showOverlay"><span data-i18n="rev.marks">Marques</span></label>
         </div>
+        <form class="tc-tools" id="tcTools" hidden autocomplete="off">
+          <span class="review-tcx" id="reviewTcExt" data-i18n-title="rev.tcExt"><span class="tc-ext-tag" id="reviewTcTag">TC</span><span id="reviewTcDigits">--:--:--:--</span></span>
+          <input id="gotoTc" class="input input-sm input-mono" inputmode="numeric" placeholder="hh:mm:ss:ff" data-i18n-aria="rev.gotoTc" spellcheck="false">
+          <button class="btn btn-sm" type="submit" data-i18n="rev.gotoTc">Vés al timecode</button>
+        </form>
       </div>
 
       <div class="list-col" id="listCol">
@@ -357,6 +364,9 @@
       <label class="check"><input type="checkbox" data-bind="overlay.title"><span data-i18n="osc.title"></span></label>
       <select class="input" data-bind="overlay.titlePosition" data-options="positions" data-i18n-aria="osc.titlePos"></select>
     </div>
+    <label class="field"><span data-i18n="osc.font">Lletra de les ordres</span>
+      <select class="input" data-bind="overlay.font"><option value="condensed" data-i18n="osc.font.condensed">Estreta</option><option value="mono" data-i18n="osc.font.mono">Monoespaiada</option></select></label>
+    <p class="help" data-i18n="osc.wrapHelp"></p>
     <label class="field"><span><span data-i18n="osc.scale">Mida general</span><output data-out="overlay.scale" data-fmt="pct"></output></span>
       <input type="range" min="0.5" max="2" step="0.05" data-bind="overlay.scale" data-type="number"></label>
     <label class="field"><span><span data-i18n="osc.margin">Marge amb la vora</span><output data-out="overlay.margin" data-fmt="pctv"></output></span>
@@ -369,6 +379,77 @@
     <label class="check"><input type="checkbox" data-bind="osc.logDuringPause"><span data-i18n="osc.logPause"></span></label>
     <label class="field"><span data-i18n="osc.ignore">Ignora les adreces que continguin</span>
       <textarea class="input input-mono" rows="2" data-bind="osc.ignore" placeholder="/ping, /heartbeat, /Page1/Fader" spellcheck="false"></textarea></label>
+  </fieldset>
+</section>
+
+<!-- ============================== TIMECODE ============================== -->
+<section id="tab-timecode" class="panel settings" role="tabpanel" aria-labelledby="t-timecode" hidden>
+  <h1 data-i18n="tc.h1">Timecode</h1>
+  <div class="tc-now" id="tcNow" data-state="off" role="status" data-i18n-aria="tc.now">
+    <span class="tc-now-tag" id="tcNowTag">TC</span>
+    <span class="tc-now-digits" id="tcNowDigits">--:--:--:--</span>
+  </div>
+  <fieldset class="group">
+    <legend data-i18n="tc.source">D'on ve el timecode</legend>
+    <div class="choice-list">
+      <label class="choice"><input type="radio" name="tcSource" value="off" data-bind="tc.source"><span><b data-i18n="tc.off">Sense timecode</b><small data-i18n="tc.offHelp"></small></span></label>
+      <label class="choice"><input type="radio" name="tcSource" value="artnet" data-bind="tc.source"><span><b>Art-Net</b><small data-i18n="tc.artnetHelp" data-i18n-native="tc.artnetHelpNative"></small></span></label>
+      <label class="choice"><input type="radio" name="tcSource" value="ltc" data-bind="tc.source"><span><b data-i18n="tc.ltc">LTC per una entrada d'àudio</b><small data-i18n="tc.ltcHelp" data-i18n-native="tc.ltcHelpNative"></small></span></label>
+    </div>
+    <div class="status-box" id="tcStatus" data-state="off"></div>
+  </fieldset>
+
+  <fieldset class="group" id="tcArtnetGroup" hidden>
+    <legend>Art-Net</legend>
+    <p class="help" data-i18n="tc.artnetHow" data-i18n-native="tc.artnetHowNative"></p>
+    <div class="grid-2">
+      <label class="field"><span data-i18n="tc.port">Port UDP</span><input class="input" type="number" min="1" max="65535" data-bind="tc.artnetPort" data-type="number"></label>
+      <label class="field"><span data-i18n="tc.fromIp">Només de la IP (opcional)</span><input class="input input-mono" data-bind="tc.artnetIp" placeholder="192.168.1.30" inputmode="decimal" autocomplete="off" spellcheck="false"></label>
+    </div>
+    <div class="row"><button class="btn" id="btnTcSelftest" type="button" data-i18n="tc.selftest">Prova la recepció</button></div>
+  </fieldset>
+
+  <fieldset class="group" id="tcLtcGroup" hidden>
+    <legend>LTC</legend>
+    <p class="help" data-i18n="tc.ltcHow"></p>
+    <div class="row">
+      <select id="tcLtcDevice" class="input" data-bind="tc.ltcDeviceId" data-i18n-aria="tc.ltcDevice"></select>
+      <button class="btn" id="btnTcRefresh" type="button" data-i18n="btn.refresh">Actualitza la llista</button>
+    </div>
+    <label class="field"><span data-i18n="tc.channel">Canal amb el LTC</span>
+      <select class="input" data-bind="tc.ltcChannel">
+        <option value="auto" data-i18n="tc.ch.auto">Automàtic</option>
+        <option value="0" data-i18n="tc.ch.1">Canal 1 (esquerre)</option>
+        <option value="1" data-i18n="tc.ch.2">Canal 2 (dret)</option>
+      </select></label>
+    <div class="ltc-meters" id="ltcMeters">
+      <div class="audio-meter ltc-meter" data-ch="0"><span class="audio-meter-label"></span><div class="meter"><div class="meter-fill"></div></div><output>—</output></div>
+      <div class="audio-meter ltc-meter" data-ch="1"><span class="audio-meter-label"></span><div class="meter"><div class="meter-fill"></div></div><output>—</output></div>
+    </div>
+    <p class="help" id="tcLtcNote" hidden></p>
+    <p class="help native-only" data-i18n="tc.ltcNativeNote"></p>
+  </fieldset>
+
+  <fieldset class="group">
+    <legend data-i18n="tc.options">Ajustos</legend>
+    <div class="grid-2">
+      <label class="field"><span data-i18n="tc.rate">Fotogrames per segon</span>
+        <select class="input" data-bind="tc.rate">
+          <option value="auto" data-i18n="tc.rate.auto">Automàtic</option>
+          <option value="24">24</option><option value="25">25 (EBU)</option>
+          <option value="29.97" data-i18n="tc.rate.df">29,97 drop frame</option><option value="30">30</option>
+        </select></label>
+      <label class="field"><span data-i18n="tc.offset">Compensació (ms)</span><input class="input" type="number" step="5" min="-2000" max="2000" data-bind="tc.offsetMs" data-type="number"></label>
+    </div>
+    <p class="help" data-i18n="tc.offsetHelp"></p>
+  </fieldset>
+
+  <fieldset class="group">
+    <legend data-i18n="tc.mark">Marca d'aigua</legend>
+    <div class="grid-2 grid-pairs">
+      <label class="check"><input type="checkbox" data-bind="overlay.extTc"><span data-i18n="tc.showMark"></span></label>
+      <select class="input" data-bind="overlay.extTcPosition" data-options="positions" data-i18n-aria="tc.markPos"></select>
+    </div>
   </fieldset>
 </section>
 
@@ -447,6 +528,7 @@
     <div id="renderSources" class="check-grid"></div>
     <div class="check-grid">
       <label class="check"><input type="checkbox" data-bind="overlay.timecode"><span data-i18n="r.timecode">Timecode</span></label>
+      <label class="check"><input type="checkbox" data-bind="overlay.extTc"><span data-i18n="r.extTc">Timecode extern</span></label>
       <label class="check"><input type="checkbox" data-bind="overlay.clock"><span data-i18n="osc.clock">Hora real</span></label>
       <label class="check"><input type="checkbox" data-bind="overlay.title"><span data-i18n="osc.title">Nom del projecte</span></label>
     </div>

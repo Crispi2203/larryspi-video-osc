@@ -1,6 +1,6 @@
 # LarrysPiVideoOSC para Android (APK)
 
-La misma app web dentro de una app de Android. El móvil recibe el OSC por UDP directamente: no hace falta el puente.
+La misma app web dentro de una app de Android. El móvil recibe el OSC y el timecode Art-Net por UDP directamente, sin puente, y lee el timecode LTC de una tarjeta de sonido USB conectada por OTG (o del micrófono).
 
 ## Cómo se compila
 
@@ -18,6 +18,9 @@ Cada vez que subes una versión nueva de la app web, el APK se vuelve a compilar
 |---|---|
 | `app/src/main/java/.../MainActivity.java` | Abre la app web, da permisos de cámara y micrófono y elige archivos |
 | `app/src/main/java/.../OscReceiver.java` | Escucha OSC por UDP en los puertos que pide la app |
+| `app/src/main/java/.../ArtNetTc.java` | Escucha el puerto Art-Net (6454) y pasa a la app solo los paquetes ArtTimeCode |
+| `app/src/main/java/.../LtcReader.java` | Lee el LTC con AudioRecord (tarjeta USB por OTG o micrófono), sin procesado de voz, con la hora exacta de cada fotograma |
+| `app/src/main/java/.../LtcDecoder.java` | Descodificador LTC (el mismo algoritmo que `js/ltc.js`) |
 | `app/src/main/java/.../FileSaver.java` | Guarda vídeos y registros en Descargas/LarrysPiVideoOSC |
 | `larryspi-release.p12` | Clave de firma (cifrada; la contraseña solo está en el secreto de GitHub) |
 | `apk.yml` | Copia del flujo de GitHub Actions |

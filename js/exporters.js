@@ -1,6 +1,21 @@
 // Exportación del registro OSC: JSON (proyecto), CSV, SRT, WebVTT y ASS (marcas con color para FFmpeg)
 import { fmtTC, formatArgs, eventText, safeFileName } from './util.js';
 import { t } from './i18n.js';
+import { tcAt, fmtFrames, rateLabel } from './tcmath.js';
+
+/** Timecode extern d'un instant de la presa, en text (o '' si no n'hi havia) */
+export function extTcText(take, sec) {
+  const track = take && take.tc && take.tc.track;
+  const tc = tcAt(track, sec);
+  return tc ? fmtFrames(tc.frames, tc.rate) : '';
+}
+
+/** Etiqueta del timecode extern d'una presa: «LTC 25», «ART-NET 30»… */
+export function extTcTag(take, sec = 0) {
+  const tc = tcAt(take && take.tc && take.tc.track, sec);
+  const src = take && take.tc && take.tc.source === 'ltc' ? 'LTC' : 'ART-NET';
+  return tc ? `${src} ${rateLabel(tc.rate)}` : src;
+}
 
 const srtTime = (s) => {
   const ms = Math.max(0, Math.round(s * 1000));
@@ -31,7 +46,7 @@ export function toProjectJSON(take, sources) {
     take: {
       id: take.id, name: take.name, project: take.project, createdAt: take.createdAt,
       startedAtWall: take.startedAtWall, duration: take.duration, width: take.width, height: take.height,
-      fps: take.fps, mimeType: take.mimeType, segments: take.segments,
+      fps: take.fps, mimeType: take.mimeType, segments: take.segments, tc: take.tc || null,
     },
     sources,
     events: take.events,
@@ -44,7 +59,7 @@ export function toCSV(take, sources) {
   const rows = [t('csv.header').split(';')];
   take.events.slice().sort((a, b) => a.t - b.t).forEach((e, i) => {
     rows.push([
-      i + 1, e.t.toFixed(3), fmtTC(e.t, take.fps || 30), (map.get(e.sourceId) || {}).name || t('rev.unassigned'),
+      i + 1, e.t.toFixed(3), fmtTC(e.t, take.fps || 30), extTcText(take, e.t), (map.get(e.sourceId) || {}).name || t('rev.unassigned'),
       e.address, formatArgs(e.args), e.from || '', e.port || '',
       e.wall ? new Date(e.wall).toISOString() : '', e.edited ? t('csv.yes') : '', e.note || '',
     ]);
@@ -109,12 +124,21 @@ export function toASS(take, sources, { exclude = new Set(), width, height, overl
   const margin = Math.round(Math.min(W, H) * ((Number(overlay.margin) || 3) / 100));
   const map = sourceMap(sources);
   const list = visibleEvents(take.events, sources, exclude);
+  // Marges laterals: les marques dels costats ocupen com a molt la meitat de la imatge i el text llarg salta de línia
+  const sideMargins = (pos) => {
+    const far = Math.round(W * 0.53);
+    if (String(pos).endsWith('left')) return [margin, far];
+    if (String(pos).endsWith('right')) return [far, margin];
+    return [Math.max(margin, Math.round(W * 0.05)), Math.max(margin, Math.round(W * 0.05))];
+  };
   const styles = sources.filter((s) => !exclude.has(s.id)).map((s) => {
     const fs = Math.round(unit * 0.85 * (Number(s.size) || 1));
     const back = assColor(s.color, 1 - (Number(s.opacity) || 0.9));
-    return `Style: ${assText(s.name).replace(/,/g, ' ')}_${s.id.slice(0, 4)},Arial,${fs},${assColor(s.textColor || '#000000')},&H000000FF,${back},${back},1,0,0,0,100,100,0,0,3,${Math.round(fs * 0.25)},0,${ASS_ALIGN[s.position] || 7},${margin},${margin},${margin},1`;
+    const [ml, mr] = sideMargins(s.position);
+    return `Style: ${assText(s.name).replace(/,/g, ' ')}_${s.id.slice(0, 4)},Arial Narrow,${fs},${assColor(s.textColor || '#000000')},&H000000FF,${back},${back},1,0,0,0,100,100,0,0,3,${Math.round(fs * 0.25)},0,${ASS_ALIGN[s.position] || 7},${ml},${mr},${margin},1`;
   });
   styles.push(`Style: TC,Courier New,${Math.round(unit)},&H00E4EFF4,&H000000FF,&H59140C08,&H59140C08,1,0,0,0,100,100,0,0,3,${Math.round(unit * 0.25)},0,${ASS_ALIGN[overlay.tcPosition] || 3},${margin},${margin},${margin},1`);
+  styles.push(`Style: TCX,Courier New,${Math.round(unit * 1.05)},&H00E4EFF4,&H000000FF,&H40140C08,&H40140C08,1,0,0,0,100,100,0,0,3,${Math.round(unit * 0.25)},0,${ASS_ALIGN[overlay.extTcPosition] || 2},${margin},${margin},${margin},1`);
   const lines = list.map((e, i) => {
     const s = map.get(e.sourceId);
     const st = `${assText(s.name).replace(/,/g, ' ')}_${s.id.slice(0, 4)}`;
@@ -122,6 +146,21 @@ export function toASS(take, sources, { exclude = new Set(), width, height, overl
     const b = srtTime(cueEnd(list, i, Number(s.duration) || 4)).ass;
     return `Dialogue: 0,${a},${b},${st},,0,0,0,,${assText(s.name)}  ${assText(eventText(e, s.format))}`;
   });
+  const track = take.tc && take.tc.track;
+  if (overlay.extTc && Array.isArray(track) && track.length) {
+    // Timecode extern: un text per fotograma (es fusionen els iguals)
+    const dur = take.duration || 0;
+    const step = 1 / (Number(fps) || 30);
+    let cur = null;
+    let from = 0;
+    const flush = (to) => { if (cur) lines.push(`Dialogue: 2,${srtTime(from).ass},${srtTime(to).ass},TCX,,0,0,0,,${cur}`); };
+    for (let x = 0; x < dur; x += step) {
+      const txt = extTcText(take, x);
+      const tag = txt ? `${extTcTag(take, x)}  ${txt}` : null;
+      if (tag !== cur) { flush(x); cur = tag; from = x; }
+    }
+    flush(dur);
+  }
   if (timecode) {
     const dur = take.duration || 0;
     for (let sec = 0; sec < dur; sec++) {
@@ -138,7 +177,7 @@ ${t('ass.comment')}
 ScriptType: v4.00+
 PlayResX: ${W}
 PlayResY: ${H}
-WrapStyle: 2
+WrapStyle: 0
 ScaledBorderAndShadow: yes
 
 [V4+ Styles]

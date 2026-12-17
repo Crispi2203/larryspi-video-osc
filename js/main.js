@@ -5,7 +5,7 @@ import {
   contrastText, formatArgs, extForMime,
 } from './util.js';
 import { store, positions, newSource, MANUAL_SOURCE, effectiveSources } from './store.js';
-import { OscClient, matchSource, isIgnored, localNetworkPermission } from './osc.js';
+import { OscClient, matchSource, isIgnored, localNetworkPermission, msgText } from './osc.js';
 import { Media, mediaErrorText } from './media.js';
 import { OverlayModel, drawOverlay } from './overlay.js';
 import { storage } from './storage.js';
@@ -14,8 +14,11 @@ import { Review } from './review.js';
 import { renderVideo, RENDER_PRESETS, outputSize, estimateSize } from './render.js';
 import * as X from './exporters.js';
 import { isNative } from './native.js';
+import { Timecode } from './timecode.js';
+import { fmtFrames, rateLabel } from './tcmath.js';
 
 const osc = new OscClient();
+const timecode = new Timecode(osc);
 const media = new Media();
 const recorder = new TakeRecorder();
 const liveModel = new OverlayModel();
@@ -32,6 +35,7 @@ let lastOscAt = -Infinity;
 let rxTimer = null;
 let stageHint = null; // () => text, per poder-lo traduir de nou
 let renderMsg = { key: 'r.idle' }; // text de l'estat del render
+let ltcNote = null; // avís si el LTC entra pel mateix dispositiu que l'àudio de la gravació
 
 /* =============================== Pestañas =============================== */
 function showTab(name, updateHash = true) {
@@ -48,6 +52,7 @@ function showTab(name, updateHash = true) {
   if (name === 'render') refreshRenderTab();
   if (name === 'camara' || name === 'audio') refreshDevices();
   if (name === 'calidad') refreshQualityTab();
+  if (name === 'timecode') { refreshTcDevices(); renderTcTab(); }
 }
 
 /* =============================== Enlaces de ajustes =============================== */
@@ -222,10 +227,12 @@ function flashLed(src) {
 let feedTotal = 0;
 function addFeed(item, src, ev) {
   const ol = $('#feed');
-  const when = ev ? fmtTime(ev.t, 2) : fmtClock(Date.now());
+  const plain = ev ? fmtTime(ev.t, 2) : fmtClock(Date.now());
+  const tc = timecode.at(item.clientMs);
+  const useTc = tc && tc.state === 'run';
   const args = formatArgs(item.args);
   const li = el('li', { class: 'fresh' },
-    el('span', { class: 'f-time' }, when),
+    el('span', { class: `f-time${useTc ? ' is-tc' : ''}`, title: useTc ? plain : null }, useTc ? tc.text : plain),
     src ? el('span', { class: 'chip', style: { '--c': src.color, '--tc': src.textColor } }, src.name) : el('span', { class: 'chip chip-none' }, t('feed.noSource')),
     el('span', { class: 'f-text', title: `${item.address} ${args}  (${t('feed.from', { from: item.from || '?' })})` }, item.address, args ? el('span', { class: 'args' }, ` ${args}`) : null));
   ol.prepend(li);
@@ -454,6 +461,8 @@ function liveLoop() {
   const recT = recorder.active ? recorder.currentTime : 0;
   const tc = fmtTC(recT, fps);
   if (tc !== lastTc) { $('#tc').textContent = tc; lastTc = tc; }
+  const ext = timecode.at();
+  updateTcReadouts(ext);
   meterTick();
   if (!cameraOn) return;
   const v = $('#liveVideo');
@@ -469,6 +478,7 @@ function liveLoop() {
   const ov = store.get('overlay');
   const opts = {
     time: nowMs() / 1000, tcTime: recT, model: liveModel, sources: liveSources(), overlay: ov, fps,
+    extTc: ov.extTc && ext ? ext : null,
     timecode: ov.timecode && recorder.active, clock: ov.clock, clockMs: () => Date.now(),
     showTitle: ov.title, title: store.get('project.name'),
     timeLabel: (at) => (recorder.active ? fmtTime(recorder.videoTimeAt(at * 1000), 2) : fmtClock(at * 1000)),
@@ -520,6 +530,7 @@ async function startRecording() {
       name: t('take.name', { project, n: prev + 1 }), project,
       sources: store.get('sources'), width: W, height: H, fps,
       logDuringPause: store.get('osc.logDuringPause'),
+      tcSource: store.get('tc.source'),
     });
   } catch (err) {
     toast(t('toast.recStartFail', { msg: err.message }), 'error', 7000);
@@ -682,6 +693,9 @@ async function startRender() {
       blob, take, events: take.events, sources, overlay: ov,
       settings: { ...r, timecode: ov.timecode, clock: ov.clock, title: ov.title },
       title: take.project, clockMs: (sec) => wallClockAt(take, sec), timeLabel: (at) => fmtTime(at, 2),
+      extTcAt: ov.extTc && take.tc && take.tc.track && take.tc.track.length
+        ? (sec) => { const txt = X.extTcText(take, sec); return txt ? { text: txt, tag: X.extTcTag(take, sec), state: 'run' } : null; }
+        : null,
       previewCanvas: preview, signal: rendering.signal,
       requestGesture: (fn) => new Promise((resolve, reject) => {
         setRenderStatus('r.gesture');
@@ -736,6 +750,132 @@ function showRenderStatus() {
   $('#renderStatus').textContent = t(renderMsg.key, p);
 }
 
+/* =============================== Timecode extern =============================== */
+let lastExt = '';
+let lastNow = '';
+let lastMeters = 0;
+
+/** Timecode extern a la pantalla de gravar i a la pestanya Timecode (cada fotograma de pantalla) */
+function updateTcReadouts(ext) {
+  const st = timecode.source;
+  const state = st === 'off' ? 'off' : ext ? ext.state : (timecode.error ? 'error' : 'waiting');
+  const text = ext ? ext.text : '--:--:--:--';
+  const tag = ext ? ext.tag : st === 'ltc' ? 'LTC' : st === 'artnet' ? 'ART-NET' : 'TC';
+  const key = `${st}|${state}|${text}|${tag}`;
+  if (key !== lastExt) {
+    lastExt = key;
+    const box = $('#tcExt');
+    box.hidden = st === 'off';
+    box.dataset.state = state;
+    $('#tcExtDigits').textContent = text;
+    $('#tcExtTag').textContent = tag;
+  }
+  if (currentTab !== 'timecode') return;
+  const nowKey = `${timecode.status().state}|${text}|${tag}`;
+  if (nowKey !== lastNow) {
+    lastNow = nowKey;
+    const now = $('#tcNow');
+    now.dataset.state = st === 'off' ? 'off' : ext ? ext.state : timecode.status().state;
+    $('#tcNowDigits').textContent = text;
+    $('#tcNowTag').textContent = tag;
+  }
+  if (performance.now() - lastMeters > 90) { lastMeters = performance.now(); updateLtcMeters(); }
+}
+
+function updateLtcMeters() {
+  const st = timecode.status();
+  if (st.source !== 'ltc') return;
+  $$('#ltcMeters .ltc-meter').forEach((m) => {
+    const ch = Number(m.dataset.ch);
+    const db = st.levels[ch];
+    const pct = Number.isFinite(db) ? Math.max(0, Math.min(100, ((db + 60) / 60) * 100)) : 0;
+    m.hidden = ch === 1 && st.channels > 0 && st.channels < 2;
+    const found = st.running && st.anchor && st.anchor.ch === ch;
+    m.classList.toggle('found', Boolean(found));
+    $('.audio-meter-label', m).textContent = t(found ? 'tc.meterLtc' : 'tc.meter', { n: ch + 1 });
+    $('.meter-fill', m).style.setProperty('--off', `${100 - pct}%`);
+    $('output', m).textContent = Number.isFinite(db) ? `${db.toFixed(0)} dB` : '—';
+  });
+}
+
+function renderTcTab() {
+  const st = timecode.status();
+  $('#tcArtnetGroup').hidden = st.source !== 'artnet';
+  $('#tcLtcGroup').hidden = st.source !== 'ltc';
+  const box = $('#tcStatus');
+  box.dataset.state = { run: 'on', lost: 'connecting', waiting: 'connecting', error: 'error', needBridge: 'error' }[st.state] || 'off';
+  const port = Number(store.get('tc.artnetPort')) || 6454;
+  const a = st.anchor;
+  const lines = [];
+  const help = (text) => el('p', { class: 'help' }, text);
+  if (st.state === 'off') lines.push(el('p', {}, t('tc.st.off')));
+  else if (st.state === 'needBridge') lines.push(el('p', {}, el('b', {}, t('tc.st.needBridge'))));
+  else if (st.state === 'error') lines.push(el('p', {}, el('b', {}, msgText(st.error))));
+  else if (st.state === 'run') {
+    lines.push(el('p', {}, el('b', {}, t(a.src === 'ltc' ? 'tc.st.runLtc' : 'tc.st.runArtnet', { from: a.from || '?', ch: (a.ch ?? 0) + 1, rate: rateLabel(a.rate) }))));
+    if (a.src === 'ltc' && st.fpsMeasured) lines.push(help(t('tc.st.measured', { fps: st.fpsMeasured.toFixed(2).replace('.', ',') })));
+  } else if (st.state === 'lost') lines.push(el('p', {}, t('tc.st.lost', { tc: fmtFrames(a.frames, a.rate) })));
+  else lines.push(el('p', {}, t(st.source === 'ltc' ? 'tc.st.waitLtc' : 'tc.st.waitArtnet', { port })));
+  if (st.source === 'artnet' && st.artnet && st.state !== 'needBridge') {
+    if (st.artnet.listening) lines.push(help(t('tc.st.listening', { port: st.artnet.port || port })));
+    else if (st.artnet.error) lines.push(el('p', {}, t(st.artnet.code === 'EADDRINUSE' ? 'tc.st.portBusy' : 'tc.st.portErr', { port: st.artnet.port || port, msg: st.artnet.error })));
+  }
+  if (st.source === 'artnet' && st.ignoredFrom) lines.push(help(t('tc.st.ignored', { ip: st.ignoredFrom })));
+  if (st.source === 'ltc') {
+    const name = st.ltcInfo && (st.ltcInfo.label || st.ltcInfo.device);
+    if (name) lines.push(help(t('tc.st.device', { name })));
+    if (st.needsGesture) lines.push(el('p', {}, el('b', {}, t('tc.gesture'))));
+    else if (st.state === 'waiting' && st.ltcInfo) {
+      const loud = Math.max(...st.levels.map((x) => (Number.isFinite(x) ? x : -120)));
+      lines.push(help(t(loud < -55 ? 'tc.st.noSignal' : 'tc.st.notLtc')));
+    }
+  }
+  box.replaceChildren(...lines);
+  const note = $('#tcLtcNote');
+  note.hidden = !ltcNote;
+  if (ltcNote) note.textContent = msgText(ltcNote);
+}
+
+async function refreshTcDevices() {
+  const sel = $('#tcLtcDevice');
+  let list = [];
+  try { list = await timecode.devices(); } catch { list = []; }
+  const opts = [el('option', { value: '' }, t(isNative ? 'tc.ltcDefaultNative' : 'tc.ltcDefault'))];
+  list.forEach((d, i) => {
+    if (!d.id || d.id === 'default') return;
+    opts.push(el('option', { value: d.id }, d.label || t('dev.input', { n: i + 1 })));
+  });
+  sel.replaceChildren(...opts);
+  syncBindings('tc.ltcDeviceId');
+}
+
+function sameAudioDevice(a, b) {
+  if (!a || !b) return false;
+  if (a.groupId && b.groupId) return a.groupId === b.groupId;
+  return Boolean(a.deviceId) && a.deviceId === b.deviceId;
+}
+
+/** Si el LTC entra pel mateix dispositiu que el so del vídeo, la gravació es queda només amb l'altre canal */
+function updateLtcExclude() {
+  const st = timecode.status();
+  let excl = null;
+  let note = null;
+  if (st.source === 'ltc' && timecode.ltcInfo && media.rawAudio) {
+    const rec = media.rawAudio.getSettings ? media.rawAudio.getSettings() : {};
+    // A l'APK no es pot comparar el dispositiu: amb una targeta USB, Android hi envia també el so del vídeo
+    const same = isNative ? timecode.ltcInfo.deviceType === 'usb' : sameAudioDevice(rec, timecode.ltcInfo);
+    if (same) {
+      const chs = Number(rec.channelCount) || 1;
+      const suffix = isNative ? 'Native' : '';
+      if (chs >= 2 && st.ltcCh !== null) { excl = st.ltcCh; note = { key: `tc.ltcSame${suffix}`, params: { keep: st.ltcCh === 0 ? 2 : 1 } }; }
+      else if (chs < 2) note = { key: `tc.ltcSameMono${suffix}` };
+    }
+  }
+  ltcNote = note;
+  if (media.setLtcExclude(excl) && cameraOn && !recorder.active) rebuildAudioSoon();
+  if (currentTab === 'timecode') renderTcTab();
+}
+
 /* =============================== Idioma =============================== */
 function relocalize() {
   applyI18n();
@@ -753,6 +893,10 @@ function relocalize() {
   refreshQualityTab();
   refreshRenderTab();
   updateOfflineUi();
+  renderTcTab();
+  if (currentTab === 'timecode') refreshTcDevices();
+  lastExt = '';
+  lastNow = '';
   setStageHint(stageHint);
   showRenderStatus();
   if (review) review.relocalize();
@@ -830,7 +974,29 @@ function wire() {
   osc.addEventListener('ports', updatePortBadges);
   osc.addEventListener('sync', debounce(updateLinkUi, 1500));
   osc.addEventListener('osc', (e) => onOsc(e.detail));
-  osc.addEventListener('selftest', (e) => toast(e.detail.ok ? t('src.selftestOk', { p: e.detail.port }) : t('src.selftestFail', { err: e.detail.error }), e.detail.ok ? 'ok' : 'error'));
+  osc.addEventListener('selftest', (e) => {
+    if (e.detail.kind === 'artnet') return;
+    toast(e.detail.ok ? t('src.selftestOk', { p: e.detail.port }) : t('src.selftestFail', { err: e.detail.error }), e.detail.ok ? 'ok' : 'error');
+  });
+
+  // Timecode extern
+  timecode.addEventListener('frame', (e) => { if (recorder.active) recorder.addTc(e.detail); });
+  timecode.addEventListener('lost', (e) => { if (recorder.active) recorder.tcLost(e.detail.atMs); });
+  timecode.addEventListener('status', () => { renderTcTab(); updateLtcExclude(); });
+  timecode.addEventListener('ltc-channel', updateLtcExclude);
+  timecode.addEventListener('ltc-device', () => { updateLtcExclude(); if (currentTab === 'timecode') refreshTcDevices(); });
+  timecode.addEventListener('selftest', (e) => toast(e.detail.ok ? t('tc.selftestOk') : t('tc.selftestFail', { err: e.detail.error }), e.detail.ok ? 'ok' : 'error', 5000));
+  media.addEventListener('started', updateLtcExclude);
+  $('#tcExt').addEventListener('click', () => showTab('timecode'));
+  $('#btnTcRefresh').addEventListener('click', refreshTcDevices);
+  $('#btnTcSelftest').addEventListener('click', () => {
+    if (timecode.source !== 'artnet') { toast(t('tc.selftestSource'), 'warn'); return; }
+    if (osc.status !== 'on') { toast(t('tc.st.needBridge'), 'warn'); return; }
+    timecode.selftest();
+  });
+  // Els navegadors només deixen sonar (i llegir) l'àudio després d'un toc
+  document.addEventListener('pointerdown', () => { if (timecode.needsGesture) timecode.resumeAudio().then(renderTcTab); }, { capture: true, passive: true });
+  if (navigator.mediaDevices && navigator.mediaDevices.addEventListener) navigator.mediaDevices.addEventListener('devicechange', debounce(() => { if (currentTab === 'timecode') refreshTcDevices(); }, 500));
   $('#btnAddSource').addEventListener('click', () => {
     const list = store.get('sources');
     const s = newSource($('#sourcePreset').value);
@@ -931,6 +1097,7 @@ function wire() {
       updateRenderOptions();
     }
     if (path === 'render.exclude' || path === 'overlay.timecode') updateRenderOptions();
+    if (path.startsWith('tc.')) renderTcTab();
   });
 
   // Teclado
@@ -1081,11 +1248,13 @@ async function init() {
   if (store.get('osc.demo')) osc.startDemo();
   setupOffline();
   maybeAutoConnect();
+  timecode.apply();
+  renderTcTab();
   maybeStartCamera();
   review.refresh();
   requestAnimationFrame(liveLoop);
   // Para pruebas y depuración desde la consola
-  window.larryspi = { store, osc, media, recorder, review, storage };
+  window.larryspi = { store, osc, media, recorder, review, storage, timecode };
 }
 
 init().catch((err) => {

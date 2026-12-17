@@ -84,6 +84,7 @@ export async function renderVideo(opts) {
         timecode: settings.timecode, clock: settings.clock, clockMs: opts.clockMs,
         showTitle: settings.title, title: opts.title,
         timeLabel: opts.timeLabel,
+        extTc: opts.extTcAt ? opts.extTcAt(t) : null,
       });
     };
     draw(0);

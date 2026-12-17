@@ -138,6 +138,17 @@ export function encodeMessage(address, args = []) {
   return out;
 }
 
+/** Paquet ArtTimeCode (Art-Net 4, OpCode 0x9700). type: 0 = 24, 1 = 25, 2 = 29,97 DF, 3 = 30 */
+export function artTimeCode(h, m, s, f, type, stream = 0) {
+  const u8 = new Uint8Array(19);
+  u8.set([65, 114, 116, 45, 78, 101, 116, 0], 0); // «Art-Net\0»
+  u8[8] = 0x00; u8[9] = 0x97; // OpCode en little-endian
+  u8[10] = 0; u8[11] = 14; // versió del protocol
+  u8[12] = 0; u8[13] = stream;
+  u8[14] = f; u8[15] = s; u8[16] = m; u8[17] = h; u8[18] = type;
+  return u8;
+}
+
 /* ------------------------------ «Socket» natiu ------------------------------ */
 /**
  * Fa de WebSocket per a OscClient: rep les mateixes ordres (hello, listen, ping, selftest)
@@ -202,10 +213,29 @@ export class NativeSocket {
       case 'selftest': {
         const port = Number(m.port);
         if (!port) break;
+        if (m.kind === 'artnet') { this.artnetSelftest(port); break; }
         const pkt = encodeMessage(String(m.address || '/larryspi/test'), Array.isArray(m.args) ? m.args : ['test', 1]);
         let err = '';
         try { err = native.sendUdp('127.0.0.1', port, bytesToB64(pkt)) || ''; } catch (e) { err = String(e && e.message || e); }
         setTimeout(() => this.deliver({ type: 'selftest', port, ok: !err, error: err || null }), 0);
+        break;
+      }
+      case 'artnet': {
+        // Timecode Art-Net: el mòbil escolta el port 6454 (o el que es triï)
+        let st = null;
+        try { st = JSON.parse(native.artnet(JSON.stringify({ on: Boolean(m.on), port: Number(m.port) || 6454 }))); } catch (e) { st = { listening: false, port: Number(m.port) || 6454, error: String(e && e.message || e) }; }
+        setTimeout(() => this.deliver({ type: 'artnet', ...(st || {}) }), 0);
+        break;
+      }
+      case 'ltc': {
+        // LTC per una entrada d'àudio del mòbil (també una targeta de so USB per OTG)
+        let st = null;
+        try {
+          st = m.on
+            ? JSON.parse(native.ltcStart(JSON.stringify({ deviceId: Number(m.deviceId) || 0, channel: m.channel ?? 'auto' })))
+            : JSON.parse(native.ltcStop());
+        } catch (e) { st = { state: 'error', error: 'generic', message: String(e && e.message || e) }; }
+        setTimeout(() => this.deliver({ type: 'ltc', ...(st || {}) }), 0);
         break;
       }
       default:
@@ -234,6 +264,31 @@ export class NativeSocket {
     }
   }
 
+  /** Prova: el mòbil s'envia 2 segons de timecode Art-Net a si mateix (10:00:00:00, 25 fps) */
+  artnetSelftest(port) {
+    let n = 0;
+    let err = '';
+    const timer = setInterval(() => {
+      const fr = 10 * 3600 * 25 + n;
+      const pkt = artTimeCode(Math.floor(fr / 90000) % 24, Math.floor(fr / 1500) % 60, Math.floor(fr / 25) % 60, fr % 25, 1);
+      try { err = native.sendUdp('127.0.0.1', port, bytesToB64(pkt)) || err; } catch (e) { err = String(e && e.message || e); }
+      if (++n >= 50) {
+        clearInterval(timer);
+        this.deliver({ type: 'selftest', kind: 'artnet', port, ok: !err, error: err || null });
+      }
+    }, 40);
+  }
+
+  /** Cridat des de Java: timecode rebut, [{ src, ts, ip, h, m, s, f, rate, stream, ch, df, nominal }] */
+  tc(list) {
+    for (const t of list || []) this.deliver({ type: 'tc', ...t });
+  }
+
+  /** Cridat des de Java: estat de l'entrada LTC (nivells, dispositiu, errors) */
+  ltcState(st) {
+    this.deliver({ type: 'ltc', ...(st || {}) });
+  }
+
   /** Cridat des de Java si un port canvia d'estat */
   portStatus(list) {
     this.ports = list || [];
@@ -243,6 +298,8 @@ export class NativeSocket {
   close() {
     if (this.readyState === 3) return;
     try { native.listen('[]'); } catch { /* res */ }
+    try { native.artnet(JSON.stringify({ on: false })); } catch { /* res */ }
+    try { native.ltcStop(); } catch { /* res */ }
     clearInterval(this.ipTimer);
     this.readyState = 3;
     if (window.__lpNative === this) window.__lpNative = null;

@@ -10,10 +10,11 @@ import { OverlayModel, drawOverlay } from './overlay.js';
 import { ensureFiniteDuration } from './webm-fix.js';
 import * as X from './exporters.js';
 import { t as tr, tn } from './i18n.js';
+import { tcAt, findTc, parseTc, fmtFrames, trackRange } from './tcmath.js';
 
 const NONE_COLOR = '#6A6A6A';
 
-const ROW_H = 60;
+const ROW_H = 76;
 const EDIT_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/></svg>';
 
 /** Lista virtual: solo pinta las filas visibles (miles de órdenes sin atascos). */
@@ -161,6 +162,8 @@ export class Review extends EventTarget {
     take.events = take.events || [];
     this.version = version;
     this.fps = Number(take.fps) || 30;
+    this.tcTrack = take.tc && Array.isArray(take.tc.track) && take.tc.track.some((p) => p[1] !== null) ? take.tc.track : null;
+    $('#tcTools').hidden = !this.tcTrack;
     this.refreshSources();
     take.events.sort((a, b) => a.t - b.t);
     this.filter = 'all';
@@ -191,10 +194,12 @@ export class Review extends EventTarget {
     const t = this.take;
     const n = t.events.length;
     const res = t.width && t.height ? `${t.width}×${t.height}` : '';
+    const range = this.tcTrack ? trackRange(this.tcTrack, t.duration) : null;
     $('#takeMeta').replaceChildren(...[
       [tr('rev.meta.dur'), fmtTime(t.duration || 0, 1)],
       [tr('rev.meta.image'), [res, t.fps ? `${Math.round(t.fps)} fps` : ''].filter(Boolean).join(', ')],
       [tr('rev.meta.orders'), String(n)],
+      [tr('rev.meta.tc'), range ? `${fmtFrames(range.from.frames, range.from.rate)} – ${fmtFrames(range.to.frames, range.to.rate)}` : ''],
       [tr('rev.meta.size'), t.size ? fmtBytes(t.size) : ''],
     ].filter(([, v]) => v).map(([k, v]) => el('span', {}, `${k} `, el('b', {}, v))));
   }
@@ -292,12 +297,38 @@ export class Review extends EventTarget {
       ? `<span class="chip" style="--c:${escapeHtml(s.color)};--tc:${escapeHtml(s.textColor || '#000')}">${escapeHtml(s.name)}</span>`
       : `<span class="chip chip-none">${escapeHtml(tr('rev.unassigned'))}</span>`;
     const args = formatArgs(ev.args);
+    const tc = this.extTc(ev.t);
     row.innerHTML = `
       <button class="ev-main" type="button" data-id="${ev.id}" title="${escapeHtml(tr('rev.goTo', { t: fmtTime(ev.t) }))}">
-        <span class="ev-line1"><span class="ev-time">${fmtTime(ev.t)}</span>${chip}${flags ? `<span class="ev-flag">${flags}</span>` : ''}</span>
+        <span class="ev-line1"><span class="ev-time">${fmtTime(ev.t)}</span>${tc ? `<span class="ev-tc">${tc.text}</span>` : ''}${chip}${flags ? `<span class="ev-flag">${flags}</span>` : ''}</span>
         <span class="ev-text">${escapeHtml(ev.address)}${args ? ` <span class="args">${escapeHtml(args)}</span>` : ''}${ev.note ? ` <span class="args">// ${escapeHtml(ev.note)}</span>` : ''}</span>
       </button>
       <button class="ev-edit" type="button" data-edit="${ev.id}" aria-label="${escapeHtml(tr('rev.editAria', { t: fmtTime(ev.t) }))}">${EDIT_ICON}</button>`;
+  }
+
+  /** Timecode extern en el segon t del vídeo → { text, tag, frames, rate } o null */
+  extTc(t) {
+    if (!this.tcTrack) return null;
+    const tc = tcAt(this.tcTrack, t);
+    if (!tc) return null;
+    return { text: fmtFrames(tc.frames, tc.rate), tag: X.extTcTag(this.take, t), frames: tc.frames, rate: tc.rate, state: 'run' };
+  }
+
+  /** «Vés al timecode»: salta a la propera vegada que el vídeo passa per aquell timecode */
+  gotoTc(text) {
+    if (!this.tcTrack) return;
+    const first = this.tcTrack.find((p) => p[1] !== null);
+    const rate = (this.extTc(this.video.currentTime || 0) || {}).rate || (first && first[2]);
+    const frames = parseTc(text, rate);
+    if (!Number.isFinite(frames)) { toast(tr('rev.tcBad'), 'error'); return; }
+    const hits = findTc(this.tcTrack, frames, rate).filter((x) => x <= (this.duration || Infinity));
+    const label = fmtFrames(frames, rate);
+    if (!hits.length) { toast(tr('rev.tcNotFound', { tc: label }), 'warn'); return; }
+    const now = this.video.currentTime || 0;
+    const next = hits.find((x) => x > now + 0.02) ?? hits[0];
+    this.video.pause();
+    this.video.currentTime = clamp(next + 0.001, 0, this.duration || next + 1);
+    if (hits.length > 1) toast(tr('rev.tcFound', { tc: label, n: hits.length }), 'info', 3500);
   }
 
   findEvent(id) {
@@ -365,10 +396,12 @@ export class Review extends EventTarget {
     const t = v.currentTime || 0;
     const c = this.overlay;
     this.octx.clearRect(0, 0, c.width, c.height);
+    const ext = this.extTc(t);
     if (this.version === 'clean' && store.get('review.showOverlay')) {
       const ov = store.get('overlay');
       drawOverlay(this.octx, c.width, c.height, {
         time: t, model: this.model, sources: this.sources, overlay: ov, fps: this.fps,
+        extTc: ov.extTc ? ext : null,
         exclude: new Set(store.get('render.exclude') || []),
         timecode: ov.timecode, clock: ov.clock, clockMs: (tt) => wallClockAt(this.take, tt),
         showTitle: ov.title, title: this.take.project || store.get('project.name'),
@@ -376,6 +409,12 @@ export class Review extends EventTarget {
       });
     }
     $('#reviewTc').textContent = fmtTC(t, this.fps);
+    if (this.tcTrack) {
+      const box = $('#reviewTcExt');
+      box.dataset.state = ext ? 'run' : 'none';
+      $('#reviewTcDigits').textContent = ext ? ext.text : '--:--:--:--';
+      $('#reviewTcTag').textContent = ext ? ext.tag : X.extTcTag(this.take, t);
+    }
     this.updateCurrent(t);
     this.drawTimeline();
   }
@@ -461,7 +500,10 @@ export class Review extends EventTarget {
 
   updateEditTc() {
     const t = parseTime($('#editTime').value, this.fps);
-    $('#editTc').textContent = Number.isFinite(t) ? tr('edit.tc', { tc: fmtTC(t, this.fps), f: Math.floor(t * this.fps + 1e-6) }) : tr('edit.badTime');
+    const ext = Number.isFinite(t) ? this.extTc(t) : null;
+    $('#editTc').textContent = Number.isFinite(t)
+      ? `${tr('edit.tc', { tc: fmtTC(t, this.fps), f: Math.floor(t * this.fps + 1e-6) })}${ext ? ` ${tr('edit.tcExt', { tc: ext.text })}` : ''}`
+      : tr('edit.badTime');
   }
 
   nudge(kind) {
@@ -655,6 +697,7 @@ export class Review extends EventTarget {
       sources: (meta && meta.sources) || store.get('sources'),
       segments: mt.segments || [],
       startedAtWall: mt.startedAtWall || null,
+      tc: mt.tc && Array.isArray(mt.tc.track) ? mt.tc : null,
     };
     await storage.saveTake(take);
     await storage.putBlob(take.id, 'clean', videoFile);
@@ -715,6 +758,7 @@ export class Review extends EventTarget {
     });
 
     $('#btnAddEvent').addEventListener('click', () => this.addEventNow());
+    $('#tcTools').addEventListener('submit', (e) => { e.preventDefault(); this.gotoTc($('#gotoTc').value); });
     $('#btnShift').addEventListener('click', () => {
       const sel = $('#shiftSource');
       sel.replaceChildren(el('option', { value: 'all' }, tr('shift.allSources')), ...this.sources.map((s) => el('option', { value: s.id }, s.name)));

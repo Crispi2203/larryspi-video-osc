@@ -3,6 +3,7 @@ import { storage } from './storage.js';
 import { uid, nowMs } from './util.js';
 import { fixWebmDuration } from './webm-fix.js';
 import { t } from './i18n.js';
+import { RATES, framesPerDay } from './tcmath.js';
 
 // Orden de preferencia: MP4 H.264 (se abre en todas partes), luego WebM, y MP4 genérico al final
 // (en algunos navegadores "video/mp4" sin códec graba VP9, que QuickTime y iPhone no abren).
@@ -96,7 +97,7 @@ export class TakeRecorder extends EventTarget {
     return this.active ? this.videoTimeAt(nowMs()) : 0;
   }
 
-  async start({ stream, liveStream = null, quality, name, project, sources, width, height, fps, logDuringPause = true }) {
+  async start({ stream, liveStream = null, quality, name, project, sources, width, height, fps, logDuringPause = true, tcSource = 'off' }) {
     if (this.active) return this.take;
     const mime = pickMime(quality.mimeType);
     const opts = {
@@ -123,7 +124,10 @@ export class TakeRecorder extends EventTarget {
       sources: JSON.parse(JSON.stringify(sources)),
       segments: [],
       startedAtWall: Date.now(),
+      // Timecode extern: [[segon del vídeo, fotograma | null, velocitat], ...]
+      tc: tcSource && tcSource !== 'off' ? { source: tcSource, track: [] } : null,
     };
+    this.tcResume = false;
     this.seq = { clean: 0, live: 0 };
     this.mem = { clean: [], live: [] };
     this.pending = [];
@@ -138,6 +142,8 @@ export class TakeRecorder extends EventTarget {
       if (c - t0 < 1500 && this.segments.length === 1) {
         this.segments[0].c0 = c;
         this.take.startedAtWall = Date.now();
+        // Els punts de timecode d'abans d'aquest instant s'havien calculat amb l'inici provisional
+        if (this.take.tc) this.take.tc.track.length = 0;
       }
     }, { once: true });
     this.rec.start(1000);
@@ -176,6 +182,7 @@ export class TakeRecorder extends EventTarget {
     this.rec.resume();
     if (this.recLive) this.recLive.resume();
     this.segments.push({ c0: nowMs(), c1: null, v0 });
+    this.tcResume = true;
     this.state = 'recording';
     this.emit('state', { state: this.state });
   }
@@ -200,6 +207,49 @@ export class TakeRecorder extends EventTarget {
     this.take.events.push(ev);
     this.dirty = true;
     return ev;
+  }
+
+  /** Fotograma de timecode extern (atMs = inici del fotograma al rellotge de l'app). Només es desa quan cal. */
+  addTc({ frames, rate, atMs }) {
+    if (!this.active || !this.take || !this.take.tc) return;
+    if (this.state === 'paused') { this.tcResume = true; return; }
+    const R = RATES[rate];
+    if (!R) return;
+    const track = this.take.tc.track;
+    const t = Math.round(Math.max(0, this.videoTimeAt(atMs)) * 1000) / 1000;
+    const day = framesPerDay(rate);
+    const last = track[track.length - 1];
+    if (!last) {
+      // El vídeo ja ha començat: el primer punt es porta a l'instant 0
+      if (t > 0 && t < 2) track.push([0, (((frames - Math.round(t * R.fps)) % day) + day) % day, rate]);
+      track.push([t, frames, rate]);
+      this.dirty = true;
+      return;
+    }
+    let need = this.tcResume || last[1] === null || last[2] !== rate || t - last[0] >= 1;
+    if (!need) {
+      let diff = (frames - (last[1] + Math.round((t - last[0]) * R.fps))) % day;
+      if (diff > day / 2) diff -= day;
+      if (diff < -day / 2) diff += day;
+      need = Math.abs(diff) > 1;
+    }
+    if (!need) return;
+    this.tcResume = false;
+    if (t <= last[0] + 0.0005) track[track.length - 1] = [last[0], frames, rate];
+    else track.push([t, frames, rate]);
+    this.dirty = true;
+  }
+
+  /** El timecode s'ha aturat o s'ha perdut */
+  tcLost(atMs) {
+    if (!this.active || !this.take || !this.take.tc) return;
+    const track = this.take.tc.track;
+    const last = track[track.length - 1];
+    if (!last || last[1] === null) return;
+    const t = Math.round(Math.max(0, this.videoTimeAt(atMs)) * 1000) / 1000;
+    if (t <= last[0] + 0.0005) return;
+    track.push([t, null, null]);
+    this.dirty = true;
   }
 
   async flush() {

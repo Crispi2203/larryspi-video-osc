@@ -74,7 +74,12 @@ export function defaults() {
       keepUnmatched: true, logDuringPause: true, ignore: '', demo: false, lastOk: false,
     },
     sources: [newSource('ma3'), newSource('qlab')],
-    overlay: { timecode: true, tcPosition: 'bottom-right', clock: false, clockPosition: 'bottom-right', title: false, titlePosition: 'bottom-left', scale: 1, margin: 3 },
+    overlay: {
+      timecode: true, tcPosition: 'bottom-right', clock: false, clockPosition: 'bottom-right', title: false, titlePosition: 'bottom-left',
+      extTc: true, extTcPosition: 'bottom-center', font: 'condensed', scale: 1, margin: 3,
+    },
+    // Timecode extern: off | artnet | ltc
+    tc: { source: 'off', artnetPort: 6454, artnetIp: '', ltcDeviceId: '', ltcChannel: 'auto', rate: 'auto', offsetMs: 0 },
     render: {
       preset: 'alta', resolution: '1080', fps: 'source', videoBitrate: 10, audioBitrate: 192, mimeType: 'auto',
       exclude: [], timecode: true, clock: false, title: false,

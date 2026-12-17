@@ -7,7 +7,6 @@ import android.net.ConnectivityManager;
 import android.net.LinkAddress;
 import android.net.LinkProperties;
 import android.net.Network;
-import android.net.wifi.WifiManager;
 import android.os.Build;
 import android.util.Base64;
 import android.webkit.WebView;
@@ -46,8 +45,6 @@ final class OscReceiver {
     private boolean flushPosted = false;
     private final long baseWall = System.currentTimeMillis();
     private final long baseNano = System.nanoTime();
-    private WifiManager.MulticastLock multicastLock;
-    private WifiManager.WifiLock wifiLock;
 
     OscReceiver(Activity activity, WebView web) {
         this.activity = activity;
@@ -57,6 +54,11 @@ final class OscReceiver {
     /** Rellotge en mil·lisegons (hora real + precisió del rellotge monotònic) */
     double now() {
         return baseWall + (System.nanoTime() - baseNano) / 1e6;
+    }
+
+    /** Un instant de System.nanoTime() (o d'AudioTimestamp, que fa servir el mateix rellotge) en aquest rellotge */
+    double fromNano(long nano) {
+        return baseWall + (nano - baseNano) / 1e6;
     }
 
     /* ------------------------------ Ports ------------------------------ */
@@ -302,27 +304,7 @@ final class OscReceiver {
                 break;
             }
         }
-        try {
-            WifiManager wm = (WifiManager) activity.getApplicationContext().getSystemService(Context.WIFI_SERVICE);
-            if (wm == null) return;
-            if (any) {
-                if (multicastLock == null) {
-                    multicastLock = wm.createMulticastLock("larryspi-osc");
-                    multicastLock.setReferenceCounted(false);
-                }
-                if (!multicastLock.isHeld()) multicastLock.acquire();
-                if (wifiLock == null) {
-                    wifiLock = wm.createWifiLock(WifiManager.WIFI_MODE_FULL_LOW_LATENCY, "larryspi-osc");
-                    wifiLock.setReferenceCounted(false);
-                }
-                if (!wifiLock.isHeld()) wifiLock.acquire();
-            } else {
-                if (multicastLock != null && multicastLock.isHeld()) multicastLock.release();
-                if (wifiLock != null && wifiLock.isHeld()) wifiLock.release();
-            }
-        } catch (Exception ignored) {
-            // sense permís o sense wifi: segueix funcionant igualment
-        }
+        NetLocks.set(activity, "osc", any);
     }
 
     static String quote(String s) {
