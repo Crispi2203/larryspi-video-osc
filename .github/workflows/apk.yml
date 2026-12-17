@@ -1,0 +1,65 @@
+# Compila l'app d'Android (APK) cada vegada que es puja una versió nova de l'app web.
+# Aquest fitxer va a: .github/workflows/apk.yml
+name: APK Android
+
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: apk
+  cancel-in-progress: true
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Descarregar el repositori
+        uses: actions/checkout@v4
+
+      - name: Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.10.2'
+
+      - name: Posar l'app web dins de l'APK
+        run: |
+          rm -rf _android/app/src/main/assets/www
+          mkdir -p _android/app/src/main/assets/www
+          cp -r index.html manifest.webmanifest css js icons _android/app/src/main/assets/www/
+
+      - name: Compilar
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          VERSION_CODE: ${{ github.run_number }}
+        run: |
+          if [ -z "$KEYSTORE_PASSWORD" ]; then
+            echo "::warning::Falta el secret ANDROID_KEYSTORE_PASSWORD: l'APK es signa amb una clau de proves i no s'actualitzarà per sobre de la versió anterior."
+          fi
+          gradle -p _android assembleRelease --no-daemon --stacktrace
+          cp _android/app/build/outputs/apk/release/app-release.apk LarrysPiVideoOSC.apk
+
+      - name: Guardar l'APK (Actions)
+        uses: actions/upload-artifact@v4
+        with:
+          name: LarrysPiVideoOSC-apk
+          path: LarrysPiVideoOSC.apk
+
+      - name: Publicar a Releases
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view apk >/dev/null 2>&1 || gh release create apk --title "App Android (APK)" --notes "Instal·la LarrysPiVideoOSC.apk al mòbil Android. Rep l'OSC directament, sense pont. / Instala LarrysPiVideoOSC.apk en el móvil Android. Recibe el OSC directamente, sin puente."
+          gh release upload apk LarrysPiVideoOSC.apk --clobber
