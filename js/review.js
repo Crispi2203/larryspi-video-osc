@@ -5,6 +5,7 @@ import {
 } from './util.js';
 import { store, effectiveSources, effectiveTags, tagName, NO_TAG } from './store.js';
 import { NOTE_SOURCE, isNote, noteText, noteTags, noteLine, noteShown, tagMap, overlayHooks } from './notes.js';
+import { ma3Text } from './filters.js';
 import { storage } from './storage.js';
 import { loadTakeBlob, wallClockAt } from './recorder.js';
 import { OverlayModel, drawOverlay } from './overlay.js';
@@ -329,7 +330,7 @@ export class Review extends EventTarget {
         else if (!(e.tags || []).includes(this.tagFilter)) return false;
       }
       if (q) {
-        const extra = isNote(e) ? noteLine(e, this.tagMap) : '';
+        const extra = isNote(e) ? noteLine(e, this.tagMap) : (ma3Text(e.address, e.args) || '');
         const hay = `${e.address} ${formatArgs(e.args)} ${e.note || ''} ${(this.sourceOf(e) || {}).name || ''} ${extra}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
@@ -352,11 +353,12 @@ export class Review extends EventTarget {
       ? `<span class="chip" style="--c:${escapeHtml(s.color)};--tc:${escapeHtml(s.textColor || '#000')}">${escapeHtml(s.name)}</span>`
       : `<span class="chip chip-none">${escapeHtml(tr('rev.unassigned'))}</span>`;
     const args = formatArgs(ev.args);
+    const ma = ma3Text(ev.address, ev.args); // retorn de la MA3: «Seq 201 · Go+ · Cue», sense /13.13.1.6.201
     const tc = this.extTc(ev.t);
     row.innerHTML = `
       <button class="ev-main" type="button" data-id="${ev.id}" title="${escapeHtml(tr('rev.goTo', { t: fmtTime(ev.t) }))}">
         <span class="ev-line1"><span class="ev-time">${fmtTime(ev.t)}</span>${tc ? `<span class="ev-tc">${tc.text}</span>` : ''}${chip}${flags ? `<span class="ev-flag">${flags}</span>` : ''}</span>
-        <span class="ev-text">${escapeHtml(ev.address)}${args ? ` <span class="args">${escapeHtml(args)}</span>` : ''}${ev.note ? ` <span class="args">// ${escapeHtml(ev.note)}</span>` : ''}</span>
+        <span class="ev-text">${ma ? escapeHtml(ma) : `${escapeHtml(ev.address)}${args ? ` <span class="args">${escapeHtml(args)}</span>` : ''}`}${ev.note ? ` <span class="args">// ${escapeHtml(ev.note)}</span>` : ''}</span>
       </button>
       <button class="ev-edit" type="button" data-edit="${ev.id}" aria-label="${escapeHtml(tr('rev.editAria', { t: fmtTime(ev.t) }))}">${EDIT_ICON}</button>`;
   }

@@ -1,6 +1,7 @@
 // Ajustes persistentes (localStorage) con notificación de cambios
 import { uid, contrastText } from './util.js';
 import { t } from './i18n.js';
+import { defaultFilter, inferKind } from './filters.js';
 
 const KEY = 'larryspi-videoosc-settings-v1';
 
@@ -106,6 +107,9 @@ export function newSource(preset = 'any', overrides = {}) {
     maxLines: 3,
     showTime: false,
     offsetMs: 0,
+    // Tipus d'emissor i filtre: quins missatges es desen (1.9)
+    kind: SOURCE_PRESETS[preset] ? preset : 'any',
+    filter: defaultFilter(),
     ...overrides,
   };
 }
@@ -161,7 +165,12 @@ class Store extends EventTarget {
     let saved = null;
     try { saved = JSON.parse(localStorage.getItem(KEY) || 'null'); } catch { saved = null; }
     this.s = saved ? merge(defaults(), saved) : defaults();
-    this.s.sources = (this.s.sources || []).map((src) => ({ ...newSource('any'), ...src }));
+    // Fonts d'abans de la 1.9: es dedueix el tipus pel nom i s'hi afegeix el filtre per defecte
+    this.s.sources = (this.s.sources || []).map((src) => ({
+      ...newSource('any'), ...src,
+      kind: src.kind || inferKind(src),
+      filter: { ...defaultFilter(), ...(src.filter || {}) },
+    }));
   }
 
   get(path) {

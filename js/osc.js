@@ -178,7 +178,7 @@ export class OscClient extends EventTarget {
         this.scheduleReconnect();
       }
     };
-    this.send({ type: 'hello', client: 'LarrysPiVideoOSC', version: '1.8.0' });
+    this.send({ type: 'hello', client: 'LarrysPiVideoOSC', version: '1.9.0' });
     this.sendPorts();
     this.startPing();
     this.setStatus('on', 'osc.st.connected');
@@ -305,21 +305,27 @@ export class OscClient extends EventTarget {
     const p2 = Number(srcs[1] && srcs[1].port) || 8001;
     let cue = 1;
     let q = 1;
-    const ma3 = ['Go+ Exec 201', 'Goto Cue 12', 'Go+ Sequence 3', 'Off Exec 204', 'Fixture 1 Thru 12 At 75'];
     const emit = (port, ip, address, args) => {
       const ts = nowMs();
       this.emit('osc', { type: 'osc', port, ip, from: `${ip}:5000`, proto: 'demo', ts, arrival: ts, address, args, demo: true });
     };
+    // Retorn de la MA3 (Send a In & Out › OSC): tecla premuda i deixada anar, i de tant en tant un fader
+    const key = (seq, fn, on, info) => emit(p1, '192.168.1.10', `/13.13.1.6.${seq}`,
+      [{ t: 's', v: fn }, { t: 'i', v: on ? 1 : 0 }, ...(info ? [{ t: 's', v: info }] : [])]);
     this.demoTimers.push(setInterval(() => {
-      const cmd = cue % 4 === 0 ? ma3[cue % ma3.length] : `Go+ Sequence 1 Cue ${cue}`;
-      emit(p1, '192.168.1.10', '/gma3/cmd', [{ t: 's', v: cmd }]);
+      const seq = cue % 4 === 0 ? 201 : 1;
+      const fn = cue % 4 === 0 ? 'Flash' : 'Go+';
+      const info = seq === 1 ? `Main ${cue} Cue ${cue}` : 'Strobe 1 Cue 1';
+      key(seq, fn, true, info);
+      this.demoTimers.push(setTimeout(() => key(seq, fn, false, info), 180));
+      if (cue % 3 === 0) emit(p1, '192.168.1.10', '/13.13.1.6.5', [{ t: 's', v: 'FaderMaster' }, { t: 'i', v: 3 }, { t: 'f', v: 40 + (cue % 5) * 10 }]);
       cue++;
     }, 2900));
     this.demoTimers.push(setInterval(() => {
       emit(p2, '192.168.1.20', `/cue/${q}/start`, []);
       q++;
     }, 4100));
-    this.demoTimers.push(setTimeout(() => emit(p1, '192.168.1.10', '/gma3/cmd', [{ t: 's', v: 'Go+ Sequence 1 Cue 0.5' }]), 400));
+    this.demoTimers.push(setTimeout(() => key(1, 'Go+', true, 'Main 0.5 Preset'), 400));
   }
 
   stopDemo() {

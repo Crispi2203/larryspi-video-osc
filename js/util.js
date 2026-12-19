@@ -1,5 +1,6 @@
 // Utilidades comunes de LarrysPiVideoOSC
 import { t, locale } from './i18n.js';
+import { ma3Text } from './filters.js';
 import { isNative, nativeSave } from './native.js';
 
 export const $ = (sel, root = document) => root.querySelector(sel);
@@ -181,6 +182,9 @@ export function parseArgsText(text) {
 
 /** Texto de una orden según el formato elegido para la fuente. */
 export function eventText(ev, format = 'full') {
+  // Retorn de la MA3 (/13.13.1.6.X): «Seq 201 · Go+ · Cue», sense l'adreça
+  const ma = ma3Text(ev.address, ev.args, { short: format === 'address' });
+  if (ma) return ma;
   if (format === 'args') return plainArgs(ev.args) || ev.address;
   if (format === 'address') return ev.address;
   const a = plainArgs(ev.args);
