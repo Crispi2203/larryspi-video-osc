@@ -1,14 +1,15 @@
 // Filtres per font (què es desa i què no) i lectura dels missatges de retorn de la grandMA3.
 //
 // Amb «Send» activat a In & Out › OSC, la MA3 envia el retorn de les seqüències a /13.13.1.6.<seqüència>
-// i el dels masters a /13.12.<x>.<y> (amb el prefix de la línia OSC al davant, si n'hi ha: /gma3/13.13.1.6.1):
+// (el 1 és el DataPool) i el dels masters a /13.12.<x>.<y> (amb el prefix de la línia OSC al davant, si n'hi ha:
+// /gma3/13.13.1.6.1). Amb «Send Command», a més, reenvia la seva línia d'ordres per /cmd («Go+ Sequence 5»).
 //   sis  <funció de tecla>, 1 premuda | 0 deixada anar, "<Seqüència> <Cue> <Nom de la cue>"   («Off» no porta el tercer)
 //   sif  <funció de fader>, 1 pantalla/ordre | 3 fader físic, 0…100 (%)
 //   sii  <funció de fader>, 0 roda física | 1 roda de pantalla/ordre, −100…100 (%)
 // Font: grandMA3 User Manual › OSC › Advanced Examples (Object Playback Feedback).
 import { t, locale } from './i18n.js';
 
-const MA_SEQ = /^(?:\/[^/]+)?\/13\.13\.1\.6\.(\d+)$/;
+const MA_SEQ = /^(?:\/[^/]+)?\/13\.13\.(\d+)\.6\.(\d+)$/;
 const MA_MASTER = /^(?:\/[^/]+)?\/13\.12\.(\d+)\.(\d+)$/;
 
 /** Tipus d'emissor d'una font: decideix quins filtres es mostren */
@@ -54,7 +55,7 @@ export function parseMa3(address, args) {
     master = `${m[1]}.${m[2]}`;
   }
   const list = args || [];
-  const out = { seq: master ? null : Number(m[1]), master, kind: 'other', func: '', pressed: false, info: '', value: null };
+  const out = { seq: master ? null : Number(m[2]), dp: master ? null : Number(m[1]), master, kind: 'other', func: '', pressed: false, info: '', value: null };
   if (!list.length || typ(list[0]) !== 's') return out;
   out.func = String(val(list[0]));
   const second = list[1];
@@ -83,7 +84,7 @@ const pct = (v, signed = false) => {
 export function ma3Text(address, args, { short = false } = {}) {
   const ma = parseMa3(address, args);
   if (!ma) return null;
-  const label = ma.master ? t('ma.master', { n: ma.master }) : t('ma.seq', { n: ma.seq });
+  const label = ma.master ? t('ma.master', { n: ma.master }) : ma.dp !== 1 ? t('ma.seqDp', { n: ma.seq, dp: ma.dp }) : t('ma.seq', { n: ma.seq });
   if (ma.kind === 'key') {
     const fn = ma.pressed ? ma.func : t('ma.released', { f: ma.func });
     return short || !ma.info ? `${label} · ${fn}` : `${label} · ${fn} · ${ma.info}`;
@@ -129,23 +130,71 @@ export function filterActive(src) {
   return false;
 }
 
-/** Es desa aquest missatge d'aquesta font? Les proves de l'app (/larryspi/…) sempre passen. */
-export function passesFilter(msg, src) {
-  if (!src) return true;
+/** Números de seqüència que nomena una ordre de la línia d'ordres de la MA3 (/cmd «Go+ Sequence 5»); null si no és /cmd o no en nomena cap */
+export function cmdSeqs(address, args) {
+  if (!/(?:^|\/)cmd$/i.test(String(address || ''))) return null;
+  const text = (args || []).filter((a) => typ(a) === 's').map((a) => String(val(a))).join(' ');
+  const out = [...text.matchAll(/\b(?:sequence|sequ|seq)\s*(\d+)/gi)].map((m) => Number(m[1]));
+  return out.length ? out : null;
+}
+
+const inRanges = (n, ranges) => ranges.some(([a, b]) => n >= a && n <= b);
+
+/**
+ * Es desa aquest missatge d'aquesta font, i per què. Les proves de l'app (/larryspi/…) sempre passen.
+ * → { pass, reason }: reason diu per què es filtra (seq, keys, releases, faders, masters, other, include, exclude)
+ *   o, si es desa com a «altres missatges» de la MA3, 'other'.
+ */
+export function filterVerdict(msg, src) {
+  const keep = (reason = '') => ({ pass: true, reason });
+  const drop = (reason) => ({ pass: false, reason });
+  if (!src) return keep();
   const addr = String(msg.address || '');
-  if (addr.startsWith('/larryspi/')) return true;
+  if (addr.startsWith('/larryspi/')) return keep('test');
   const f = { ...defaultFilter(), ...(src.filter || {}) };
-  if (patternList(f.exclude).some((p) => matchPattern(addr, p))) return false;
+  if (patternList(f.exclude).some((p) => matchPattern(addr, p))) return drop('exclude');
   const inc = patternList(f.include);
   const listed = !inc.length || inc.some((p) => matchPattern(addr, p));
-  if (src.kind !== 'ma3') return listed;
-  const ma = parseMa3(addr, msg.args);
-  // A la MA3, la llista d'adreces només afecta els «altres missatges» (p. ex. /cmd)
-  if (!ma) return f.other !== false && listed;
-  if (ma.master) return Boolean(f.masters);
+  if (src.kind !== 'ma3') return listed ? keep() : drop('include');
   const ranges = parseSeqs(f.seqs);
-  if (ranges && !ranges.some(([a, b]) => ma.seq >= a && ma.seq <= b)) return false;
-  if (ma.kind === 'key') return ma.pressed ? f.keys !== false : Boolean(f.releases);
-  if (ma.kind === 'fader' || ma.kind === 'rotary') return Boolean(f.faders);
-  return f.keys !== false;
+  const ma = parseMa3(addr, msg.args);
+  if (!ma) {
+    // A la MA3, la llista d'adreces només afecta els «altres missatges» (p. ex. /cmd)
+    if (f.other === false) return drop('other');
+    if (!listed) return drop('include');
+    const named = ranges && cmdSeqs(addr, msg.args);
+    if (named && !named.some((n) => inRanges(n, ranges))) return drop('seq');
+    return keep('other');
+  }
+  if (ma.master) return f.masters ? keep() : drop('masters');
+  if (ranges && !inRanges(ma.seq, ranges)) return drop('seq');
+  if (ma.kind === 'key') {
+    if (ma.pressed) return f.keys !== false ? keep() : drop('keys');
+    return f.releases ? keep() : drop('releases');
+  }
+  if (ma.kind === 'fader' || ma.kind === 'rotary') return f.faders ? keep() : drop('faders');
+  return f.keys !== false ? keep() : drop('keys');
+}
+
+/** Es desa aquest missatge d'aquesta font? */
+export function passesFilter(msg, src) {
+  return filterVerdict(msg, src).pass;
+}
+
+/**
+ * Font anterior de la llista que ja recull tots els missatges d'aquesta (mateix port, o qualsevol port,
+ * sense filtre d'IP ni prefix): els missatges van a aquella i el filtre d'aquesta no s'aplica mai.
+ */
+export function shadowedBy(sources, i) {
+  const s = sources[i];
+  if (!s || !s.enabled) return null;
+  const sp = Number(s.port) > 0 ? Number(s.port) : 0;
+  for (let j = 0; j < i; j++) {
+    const o = sources[j];
+    if (!o || !o.enabled) continue;
+    if (String(o.ipFilter || '').trim() || String(o.prefix || '').trim()) continue;
+    const op = Number(o.port) > 0 ? Number(o.port) : 0;
+    if (op === 0 || (sp !== 0 && op === sp)) return o;
+  }
+  return null;
 }
