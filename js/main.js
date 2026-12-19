@@ -18,6 +18,7 @@ import { Timecode } from './timecode.js';
 import { Saver } from './save.js';
 import { NoteTaker, isNote, noteTags, tagMap, overlayHooks, relocalizeTagsDialog } from './notes.js';
 import { fmtFrames, rateLabel } from './tcmath.js';
+import { passesFilter, ma3Text, KINDS, INCLUDE_EXAMPLES, filterActive } from './filters.js';
 
 const osc = new OscClient();
 const saver = new Saver(osc);
@@ -162,7 +163,41 @@ function sourceCard(s, i) {
         rangeField(t('src.size'), `${p}.size`, 0.5, 2.5, 0.05, 'pct'),
         rangeField(t('src.opacity'), `${p}.opacity`, 0.2, 1, 0.05, 'pct'),
         field(t('src.offset'), el('input', { class: 'input', type: 'number', step: '10', 'data-bind': `${p}.offsetMs`, 'data-type': 'number' }), t('src.offsetHelp')),
-        el('label', { class: 'check wide' }, el('input', { type: 'checkbox', 'data-bind': `${p}.showTime` }), el('span', {}, t('src.showTime'))))));
+        el('label', { class: 'check wide' }, el('input', { type: 'checkbox', 'data-bind': `${p}.showTime` }), el('span', {}, t('src.showTime'))))),
+    filterBlock(s, p));
+}
+
+/** Què es desa d'aquesta font: seqüències i tipus de missatge a la MA3; adreces a totes */
+function filterBlock(s, p) {
+  const f = `${p}.filter`;
+  const kind = KINDS.includes(s.kind) ? s.kind : 'any';
+  const check = (key, label) => el('label', { class: 'check' }, el('input', { type: 'checkbox', 'data-bind': `${f}.${key}` }), el('span', {}, label));
+  const patterns = (key, label, ph) => el('label', { class: 'field' }, el('span', {}, label),
+    el('textarea', { class: 'input input-mono', rows: '2', 'data-bind': `${f}.${key}`, placeholder: ph, spellcheck: 'false' }));
+  const ma = kind === 'ma3' ? [
+    field(t('flt.seqs'), el('input', { class: 'input input-mono', 'data-bind': `${f}.seqs`, placeholder: t('flt.seqsPh'), spellcheck: 'false', autocomplete: 'off', inputmode: 'text' }), t('flt.seqsHelp')),
+    el('div', { class: 'flt-checks' },
+      check('keys', t('flt.keys')), check('releases', t('flt.releases')), check('faders', t('flt.faders')),
+      check('masters', t('flt.masters')), check('other', t('flt.other'))),
+    el('p', { class: 'help' }, t('flt.maHelp')),
+  ] : [];
+  return el('details', { class: 'src-filter', open: filterActive(s) ? '' : null },
+    el('summary', {}, t('flt.title'), el('span', { class: 'flt-badge', hidden: !filterActive(s) }, t('flt.on'))),
+    el('div', { class: 'flt-body' },
+      field(t('src.kind'), selectOf(Object.fromEntries(KINDS.map((k) => [k, t(`kind.${k}`)])), `${p}.kind`)),
+      ...ma,
+      patterns('include', t(kind === 'ma3' ? 'flt.includeMa' : 'flt.include'), INCLUDE_EXAMPLES[kind]),
+      patterns('exclude', t('flt.exclude'), '/ping'),
+      el('p', { class: 'help' }, t('flt.patternsHelp')),
+      el('p', { class: 'src-stats', 'aria-live': 'off' }, t('src.stats', { rx: 0, kept: 0, f: 0 }))));
+}
+
+function updateFilterBadge(i) {
+  const s = store.get('sources')[i];
+  const card = $(`#sourcesEditor .source-card[data-index="${i}"]`);
+  if (!s || !card) return;
+  const badge = $('.flt-badge', card);
+  if (badge) badge.hidden = !filterActive(s);
 }
 
 function renderSources() {
@@ -174,6 +209,7 @@ function renderSources() {
   bindInputs(box);
   updatePortBadges();
   renderLeds();
+  showStats();
 }
 
 function updateSourceCard(i) {
@@ -238,10 +274,12 @@ function addFeed(item, src, ev) {
   const tc = timecode.at(item.clientMs);
   const useTc = tc && tc.state === 'run';
   const args = formatArgs(item.args);
+  const ma = ma3Text(item.address, item.args);
   const li = el('li', { class: 'fresh' },
     el('span', { class: `f-time${useTc ? ' is-tc' : ''}`, title: useTc ? plain : null }, useTc ? tc.text : plain),
     src ? el('span', { class: 'chip', style: { '--c': src.color, '--tc': src.textColor } }, src.name) : el('span', { class: 'chip chip-none' }, t('feed.noSource')),
-    el('span', { class: 'f-text', title: `${item.address} ${args}  (${t('feed.from', { from: item.from || '?' })})` }, item.address, args ? el('span', { class: 'args' }, ` ${args}`) : null));
+    el('span', { class: 'f-text', title: `${item.address} ${args}  (${t('feed.from', { from: item.from || '?' })})` },
+      ...(ma ? [ma] : [item.address, args ? el('span', { class: 'args' }, ` ${args}`) : null])));
   ol.prepend(li);
   setTimeout(() => li.classList.remove('fresh'), 600);
   while (ol.children.length > 80) ol.lastElementChild.remove();
@@ -250,10 +288,36 @@ function addFeed(item, src, ev) {
   $('#feedEmpty').hidden = true;
 }
 
+/** Comptadors de cada font des que s'obre l'app: rebuts, desats i filtrats */
+const srcStats = new Map();
+function countStat(src, key) {
+  if (!src) return;
+  const st = srcStats.get(src.id) || { rx: 0, kept: 0, filtered: 0 };
+  st.rx++;
+  st[key]++;
+  srcStats.set(src.id, st);
+  showStatsSoon();
+}
+let statsTimer = null;
+function showStatsSoon() {
+  if (statsTimer) return;
+  statsTimer = setTimeout(() => { statsTimer = null; showStats(); }, 250);
+}
+function showStats() {
+  for (const card of $$('#sourcesEditor .source-card')) {
+    const st = srcStats.get(card.dataset.id) || { rx: 0, kept: 0, filtered: 0 };
+    const out = $('.src-stats', card);
+    if (out) out.textContent = t('src.stats', { rx: st.rx, kept: st.kept, f: st.filtered });
+  }
+}
+
 function onOsc(m) {
   if (isIgnored(m.address, store.get('osc.ignore'))) return;
   const sources = store.get('sources');
   const src = m.forceSource ? sources.find((s) => s.id === m.forceSource) : matchSource(m, sources);
+  // Filtre de la font: el que no passa no es desa, no surt a la llista ni al vídeo
+  if (src && !m.test && !passesFilter(m, src)) { countStat(src, 'filtered'); noteRx(); return; }
+  if (src && !m.test) countStat(src, 'kept');
   const clientMs = m.ts + (src ? Number(src.offsetMs) || 0 : 0);
   const item = { sourceId: src ? src.id : null, address: m.address, args: m.args || [], from: m.from, port: m.port, clientMs };
   if (src) liveModel.add(item, clientMs / 1000);
@@ -1114,7 +1178,10 @@ function wire() {
       renderSources();
       osc.sendPorts();
     } else if (b.dataset.act === 'test') {
-      onOsc({ port: s.port || 0, ip: 'test', from: t('test.from'), address: '/larryspi/test', args: [{ t: 's', v: t('test.arg', { name: s.name }) }], ts: nowMs(), forceSource: s.id, test: true });
+      const sample = s.kind === 'ma3'
+        ? { address: '/13.13.1.6.1', args: [{ t: 's', v: 'Go+' }, { t: 'i', v: 1 }, { t: 's', v: t('test.maInfo') }] }
+        : { address: '/larryspi/test', args: [{ t: 's', v: t('test.arg', { name: s.name }) }] };
+      onOsc({ port: s.port || 0, ip: 'test', from: t('test.from'), ...sample, ts: nowMs(), forceSource: s.id, test: true });
       showTab('grabar');
       if (!cameraOn) toast(t('toast.camForMark'), 'info');
     } else if (b.dataset.act === 'selftest') {
@@ -1168,6 +1235,10 @@ function wire() {
       if (['port', 'enabled'].includes(key)) { sendPortsSoon(); updatePortBadges(); }
     }
     if (path === 'sources') renderLeds();
+    const k = path.match(/^sources\.(\d+)\.kind$/);
+    if (k) renderSources();
+    const fl = path.match(/^sources\.(\d+)\.filter\./);
+    if (fl) updateFilterBadge(Number(fl[1]));
     if (path.startsWith('camera.') || path === 'quality.resolution' || path === 'quality.fps' || path.startsWith('quality.custom')) {
       if (path === 'camera.mirrorFront') updateCameraUi(); else restartCamera();
     }
