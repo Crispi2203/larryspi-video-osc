@@ -178,7 +178,7 @@ export class OscClient extends EventTarget {
         this.scheduleReconnect();
       }
     };
-    this.send({ type: 'hello', client: 'LarrysPiVideoOSC', version: '1.9.0' });
+    this.send({ type: 'hello', client: 'LarrysPiVideoOSC', version: '1.9.1' });
     this.sendPorts();
     this.startPing();
     this.setStatus('on', 'osc.st.connected');

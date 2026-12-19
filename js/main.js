@@ -2,7 +2,7 @@
 import { t, tn, getLang, setLang, applyI18n, locale } from './i18n.js';
 import {
   $, $$, el, fmtTime, fmtTC, fmtBytes, fmtClock, nowMs, toast, confirmDialog, debounce,
-  contrastText, formatArgs, extForMime,
+  contrastText, formatArgs, extForMime, eventText,
 } from './util.js';
 import { store, positions, newSource, MANUAL_SOURCE, effectiveSources, effectiveTags, tagName, NO_TAG } from './store.js';
 import { OscClient, matchSource, isIgnored, localNetworkPermission, msgText } from './osc.js';
@@ -18,7 +18,7 @@ import { Timecode } from './timecode.js';
 import { Saver } from './save.js';
 import { NoteTaker, isNote, noteTags, tagMap, overlayHooks, relocalizeTagsDialog } from './notes.js';
 import { fmtFrames, rateLabel } from './tcmath.js';
-import { passesFilter, ma3Text, KINDS, INCLUDE_EXAMPLES, filterActive } from './filters.js';
+import { filterVerdict, ma3Text, KINDS, INCLUDE_EXAMPLES, filterActive, shadowedBy } from './filters.js';
 
 const osc = new OscClient();
 const saver = new Saver(osc);
@@ -146,6 +146,7 @@ function sourceCard(s, i) {
       el('button', { class: 'btn btn-sm', type: 'button', dataset: { act: 'test' } }, t('src.test')),
       el('button', { class: 'btn btn-sm', type: 'button', dataset: { act: 'selftest' }, title: t('src.selftestTitle') }, t('src.selftest')),
       el('button', { class: 'btn btn-sm btn-danger-ghost', type: 'button', dataset: { act: 'remove' } }, t('src.remove'))),
+    el('p', { class: 'src-warn', role: 'status', hidden: true }),
     el('div', { class: 'source-grid' },
       field(t('src.name'), el('input', { class: 'input', maxlength: '16', 'data-bind': `${p}.name`, autocomplete: 'off' })),
       field(t('src.port'), el('input', { class: 'input', type: 'number', min: '1', max: '65535', placeholder: t('src.anyPort'), 'data-bind': `${p}.port`, 'data-type': 'number' })),
@@ -189,7 +190,22 @@ function filterBlock(s, p) {
       patterns('include', t(kind === 'ma3' ? 'flt.includeMa' : 'flt.include'), INCLUDE_EXAMPLES[kind]),
       patterns('exclude', t('flt.exclude'), '/ping'),
       el('p', { class: 'help' }, t('flt.patternsHelp')),
-      el('p', { class: 'src-stats', 'aria-live': 'off' }, t('src.stats', { rx: 0, kept: 0, f: 0 }))));
+      el('p', { class: 'src-stats', 'aria-live': 'off' }, t('src.stats', { rx: 0, kept: 0, f: 0 })),
+      el('div', { class: 'src-log', hidden: true },
+        el('span', { class: 'src-log-h' }, t('flt.last')),
+        el('ul', {}))));
+}
+
+/** Avís a les fonts que no reben res perquè una altra d'abans de la llista recull el mateix port */
+function updateShadowWarnings() {
+  const sources = store.get('sources');
+  $$('#sourcesEditor .source-card').forEach((card) => {
+    const w = $('.src-warn', card);
+    if (!w) return;
+    const o = shadowedBy(sources, Number(card.dataset.index));
+    w.hidden = !o;
+    w.textContent = o ? t('src.shadowed', { name: o.name || t('src.noName') }) : '';
+  });
 }
 
 function updateFilterBadge(i) {
@@ -208,6 +224,7 @@ function renderSources() {
   if (!sources.length) box.append(el('p', { class: 'help' }, t('src.none')));
   bindInputs(box);
   updatePortBadges();
+  updateShadowWarnings();
   renderLeds();
   showStats();
 }
@@ -303,11 +320,34 @@ function showStatsSoon() {
   if (statsTimer) return;
   statsTimer = setTimeout(() => { statsTimer = null; showStats(); }, 250);
 }
+/** Els 4 últims missatges de cada font, amb el veredicte del filtre i el motiu */
+const srcLog = new Map();
+function logMsg(src, m, v) {
+  const list = srcLog.get(src.id) || [];
+  list.unshift({ address: m.address, args: (m.args || []).slice(0, 6), pass: v.pass, reason: v.reason });
+  list.length = Math.min(list.length, 4);
+  srcLog.set(src.id, list);
+}
+function logLine(x) {
+  let text = eventText({ address: x.address, args: x.args }, 'full');
+  if (text.length > 90) text = `${text.slice(0, 89)}…`;
+  const why = x.pass ? (x.reason === 'other' ? t('flt.k.other') : '') : (x.reason ? t(`flt.r.${x.reason}`) : '');
+  return el('li', { class: x.pass ? 'kept' : 'dropped' },
+    el('span', { class: 'v' }, t(x.pass ? 'flt.kept' : 'flt.dropped')),
+    el('span', { class: 'x' }, text),
+    why ? el('span', { class: 'r' }, why) : null);
+}
 function showStats() {
   for (const card of $$('#sourcesEditor .source-card')) {
     const st = srcStats.get(card.dataset.id) || { rx: 0, kept: 0, filtered: 0 };
     const out = $('.src-stats', card);
     if (out) out.textContent = t('src.stats', { rx: st.rx, kept: st.kept, f: st.filtered });
+    const log = $('.src-log', card);
+    if (log) {
+      const items = srcLog.get(card.dataset.id) || [];
+      log.hidden = !items.length;
+      $('ul', log).replaceChildren(...items.map(logLine));
+    }
   }
 }
 
@@ -316,8 +356,12 @@ function onOsc(m) {
   const sources = store.get('sources');
   const src = m.forceSource ? sources.find((s) => s.id === m.forceSource) : matchSource(m, sources);
   // Filtre de la font: el que no passa no es desa, no surt a la llista ni al vídeo
-  if (src && !m.test && !passesFilter(m, src)) { countStat(src, 'filtered'); noteRx(); return; }
-  if (src && !m.test) countStat(src, 'kept');
+  if (src && !m.test) {
+    const v = filterVerdict(m, src);
+    logMsg(src, m, v);
+    if (!v.pass) { countStat(src, 'filtered'); noteRx(); return; }
+    countStat(src, 'kept');
+  }
   const clientMs = m.ts + (src ? Number(src.offsetMs) || 0 : 0);
   const item = { sourceId: src ? src.id : null, address: m.address, args: m.args || [], from: m.from, port: m.port, clientMs };
   if (src) liveModel.add(item, clientMs / 1000);
@@ -1233,6 +1277,7 @@ function wire() {
       updateSourceCard(Number(idx));
       if (['name', 'color', 'textColor', 'enabled'].includes(key)) renderLeds();
       if (['port', 'enabled'].includes(key)) { sendPortsSoon(); updatePortBadges(); }
+      if (['port', 'enabled', 'ipFilter', 'prefix', 'name'].includes(key)) updateShadowWarnings();
     }
     if (path === 'sources') renderLeds();
     const k = path.match(/^sources\.(\d+)\.kind$/);
