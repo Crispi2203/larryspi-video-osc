@@ -18,7 +18,7 @@ import { Timecode } from './timecode.js';
 import { Saver } from './save.js';
 import { NoteTaker, isNote, noteTags, tagMap, overlayHooks, relocalizeTagsDialog } from './notes.js';
 import { fmtFrames, rateLabel } from './tcmath.js';
-import { filterVerdict, ma3Text, KINDS, INCLUDE_EXAMPLES, filterActive, shadowedBy } from './filters.js';
+import { filterVerdict, ma3Text, KINDS, INCLUDE_EXAMPLES, filterActive, shadowedBy, setSeqBases } from './filters.js';
 
 const osc = new OscClient();
 const saver = new Saver(osc);
@@ -181,6 +181,7 @@ function filterBlock(s, p) {
       check('keys', t('flt.keys')), check('releases', t('flt.releases')), check('faders', t('flt.faders')),
       check('masters', t('flt.masters')), check('other', t('flt.other'))),
     el('p', { class: 'help' }, t('flt.maHelp')),
+    field(t('flt.seqBase'), el('input', { class: 'input input-mono', 'data-bind': `${f}.seqBase`, placeholder: t('flt.seqBasePh'), spellcheck: 'false', autocomplete: 'off', inputmode: 'decimal' }), t('flt.seqBaseHelp')),
   ] : [];
   return el('details', { class: 'src-filter', open: filterActive(s) ? '' : null },
     el('summary', {}, t('flt.title'), el('span', { class: 'flt-badge', hidden: !filterActive(s) }, t('flt.on'))),
@@ -216,7 +217,13 @@ function updateFilterBadge(i) {
   if (badge) badge.hidden = !filterActive(s);
 }
 
+/** Adreça de seqüència pròpia de les fonts MA3 (per a versions de la consola que en facin servir una altra) */
+function syncSeqBases() {
+  setSeqBases(store.get('sources').filter((s) => s.kind === 'ma3').map((s) => (s.filter || {}).seqBase));
+}
+
 function renderSources() {
+  syncSeqBases();
   const box = $('#sourcesEditor');
   const sources = store.get('sources');
   for (let i = bindings.length - 1; i >= 0; i--) if (box.contains(bindings[i].input)) bindings.splice(i, 1);
@@ -331,7 +338,7 @@ function logMsg(src, m, v) {
 function logLine(x) {
   let text = eventText({ address: x.address, args: x.args }, 'full');
   if (text.length > 90) text = `${text.slice(0, 89)}…`;
-  const why = x.pass ? (x.reason === 'other' ? t('flt.k.other') : '') : (x.reason ? t(`flt.r.${x.reason}`) : '');
+  const why = x.pass ? (x.reason === 'other' || x.reason === 'object' ? t(`flt.k.${x.reason}`) : '') : (x.reason ? t(`flt.r.${x.reason}`) : '');
   return el('li', { class: x.pass ? 'kept' : 'dropped' },
     el('span', { class: 'v' }, t(x.pass ? 'flt.kept' : 'flt.dropped')),
     el('span', { class: 'x' }, text),
@@ -1223,7 +1230,7 @@ function wire() {
       osc.sendPorts();
     } else if (b.dataset.act === 'test') {
       const sample = s.kind === 'ma3'
-        ? { address: '/13.13.1.6.1', args: [{ t: 's', v: 'Go+' }, { t: 'i', v: 1 }, { t: 's', v: t('test.maInfo') }] }
+        ? { address: '/14.14.1.7.1', args: [{ t: 's', v: 'Go+' }, { t: 'i', v: 1 }, { t: 's', v: t('test.maInfo') }] }
         : { address: '/larryspi/test', args: [{ t: 's', v: t('test.arg', { name: s.name }) }] };
       onOsc({ port: s.port || 0, ip: 'test', from: t('test.from'), ...sample, ts: nowMs(), forceSource: s.id, test: true });
       showTab('grabar');
@@ -1284,6 +1291,7 @@ function wire() {
     if (k) renderSources();
     const fl = path.match(/^sources\.(\d+)\.filter\./);
     if (fl) updateFilterBadge(Number(fl[1]));
+    if (/^sources\.\d+\.filter\.seqBase$/.test(path) || path === 'sources') syncSeqBases();
     if (path.startsWith('camera.') || path === 'quality.resolution' || path === 'quality.fps' || path.startsWith('quality.custom')) {
       if (path === 'camera.mirrorFront') updateCameraUi(); else restartCamera();
     }

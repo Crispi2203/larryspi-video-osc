@@ -178,7 +178,7 @@ export class OscClient extends EventTarget {
         this.scheduleReconnect();
       }
     };
-    this.send({ type: 'hello', client: 'LarrysPiVideoOSC', version: '1.9.1' });
+    this.send({ type: 'hello', client: 'LarrysPiVideoOSC', version: '1.9.2' });
     this.sendPorts();
     this.startPing();
     this.setStatus('on', 'osc.st.connected');
@@ -310,7 +310,7 @@ export class OscClient extends EventTarget {
       this.emit('osc', { type: 'osc', port, ip, from: `${ip}:5000`, proto: 'demo', ts, arrival: ts, address, args, demo: true });
     };
     // Retorn de la MA3 (Send a In & Out › OSC): tecla premuda i deixada anar, i de tant en tant un fader
-    const key = (seq, fn, on, info) => emit(p1, '192.168.1.10', `/13.13.1.6.${seq}`,
+    const key = (seq, fn, on, info) => emit(p1, '192.168.1.10', `/14.14.1.7.${seq}`,
       [{ t: 's', v: fn }, { t: 'i', v: on ? 1 : 0 }, ...(info ? [{ t: 's', v: info }] : [])]);
     this.demoTimers.push(setInterval(() => {
       const seq = cue % 4 === 0 ? 201 : 1;
@@ -318,7 +318,7 @@ export class OscClient extends EventTarget {
       const info = seq === 1 ? `Main ${cue} Cue ${cue}` : 'Strobe 1 Cue 1';
       key(seq, fn, true, info);
       this.demoTimers.push(setTimeout(() => key(seq, fn, false, info), 180));
-      if (cue % 3 === 0) emit(p1, '192.168.1.10', '/13.13.1.6.5', [{ t: 's', v: 'FaderMaster' }, { t: 'i', v: 3 }, { t: 'f', v: 40 + (cue % 5) * 10 }]);
+      if (cue % 3 === 0) emit(p1, '192.168.1.10', '/14.14.1.7.5', [{ t: 's', v: 'FaderMaster' }, { t: 'i', v: 3 }, { t: 'f', v: 40 + (cue % 5) * 10 }]);
       cue++;
     }, 2900));
     this.demoTimers.push(setInterval(() => {

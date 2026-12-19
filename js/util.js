@@ -182,7 +182,7 @@ export function parseArgsText(text) {
 
 /** Texto de una orden según el formato elegido para la fuente. */
 export function eventText(ev, format = 'full') {
-  // Retorn de la MA3 (/13.13.1.6.X): «Seq 201 · Go+ · Cue», sense l'adreça
+  // Retorn de la MA3 (/14.14.1.7.X o /13.13.1.6.X): «Seq 201 · Go+ · Cue», sense l'adreça
   const ma = ma3Text(ev.address, ev.args, { short: format === 'address' });
   if (ma) return ma;
   if (format === 'args') return plainArgs(ev.args) || ev.address;

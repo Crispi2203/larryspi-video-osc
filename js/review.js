@@ -353,7 +353,7 @@ export class Review extends EventTarget {
       ? `<span class="chip" style="--c:${escapeHtml(s.color)};--tc:${escapeHtml(s.textColor || '#000')}">${escapeHtml(s.name)}</span>`
       : `<span class="chip chip-none">${escapeHtml(tr('rev.unassigned'))}</span>`;
     const args = formatArgs(ev.args);
-    const ma = ma3Text(ev.address, ev.args); // retorn de la MA3: «Seq 201 · Go+ · Cue», sense /13.13.1.6.201
+    const ma = ma3Text(ev.address, ev.args); // retorn de la MA3: «Seq 201 · Go+ · Cue», sense /14.14.1.7.201
     const tc = this.extTc(ev.t);
     row.innerHTML = `
       <button class="ev-main" type="button" data-id="${ev.id}" title="${escapeHtml(tr('rev.goTo', { t: fmtTime(ev.t) }))}">
