@@ -1,16 +1,38 @@
 // Filtres per font (què es desa i què no) i lectura dels missatges de retorn de la grandMA3.
 //
-// Amb «Send» activat a In & Out › OSC, la MA3 envia el retorn de les seqüències a /13.13.1.6.<seqüència>
-// (el 1 és el DataPool) i el dels masters a /13.12.<x>.<y> (amb el prefix de la línia OSC al davant, si n'hi ha:
-// /gma3/13.13.1.6.1). Amb «Send Command», a més, reenvia la seva línia d'ordres per /cmd («Go+ Sequence 5»).
+// Amb «Send» activat a In & Out › OSC, la MA3 envia el retorn de cada seqüència a l'adreça de l'objecte, que canvia
+// segons la versió del programari: /14.14.<DataPool>.7.<seqüència> en les versions recents (comprovat en una consola)
+// i /13.13.<DataPool>.6.<seqüència> segons el manual 2.1–2.2. El manual avisa que aquestes adreces poden canviar:
+// per això una font MA3 pot fixar-ne una altra (filter.seqBase). Els masters del manual són /13.12.<x>.<y>.
+// Amb el prefix de la línia OSC al davant, si n'hi ha (/gma3/14.14.1.7.1).
+// Amb «Send Command», a més, reenvia la seva línia d'ordres per /cmd («Go+ Sequence 5»).
 //   sis  <funció de tecla>, 1 premuda | 0 deixada anar, "<Seqüència> <Cue> <Nom de la cue>"   («Off» no porta el tercer)
 //   sif  <funció de fader>, 1 pantalla/ordre | 3 fader físic, 0…100 (%)
 //   sii  <funció de fader>, 0 roda física | 1 roda de pantalla/ordre, −100…100 (%)
 // Font: grandMA3 User Manual › OSC › Advanced Examples (Object Playback Feedback).
 import { t, locale } from './i18n.js';
 
-const MA_SEQ = /^(?:\/[^/]+)?\/13\.13\.(\d+)\.6\.(\d+)$/;
+const MA_SEQ = [/^(?:\/[^/]+)?\/14\.14\.(\d+)\.7\.(\d+)$/, /^(?:\/[^/]+)?\/13\.13\.(\d+)\.6\.(\d+)$/];
 const MA_MASTER = /^(?:\/[^/]+)?\/13\.12\.(\d+)\.(\d+)$/;
+/** Qualsevol altre objecte de la consola (grups, presets, masters…): adreça feta només de números */
+const MA_OBJECT = /^(?:\/[^/]+)?\/\d+(?:\.\d+)+$/;
+
+/** Adreces de seqüència que han fixat les fonts MA3 («14.14.1.7»), per a les versions que en facin servir una altra */
+let customSeq = [];
+
+/** «/14.14.1.7.» → «14.14.1.7»; buit si no és una adreça de números */
+export function normBase(text) {
+  const b = String(text || '').trim().replace(/^\/+/, '').replace(/\.+$/, '');
+  return /^\d+(?:\.\d+)*$/.test(b) ? b : '';
+}
+
+const escapeRe = (x) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/** Les adreces de seqüència de totes les fonts MA3 (ho crida l'app quan canvien) */
+export function setSeqBases(list) {
+  customSeq = [...new Set((list || []).map(normBase).filter(Boolean))]
+    .map((b) => new RegExp(`^(?:/[^/]+)?/${escapeRe(b)}\\.(\\d+)$`));
+}
 
 /** Tipus d'emissor d'una font: decideix quins filtres es mostren */
 export const KINDS = ['ma3', 'qlab', 'eos', 'resolume', 'any'];
@@ -25,7 +47,7 @@ export const INCLUDE_EXAMPLES = {
 };
 
 export function defaultFilter() {
-  return { seqs: '', keys: true, releases: false, faders: false, masters: false, other: true, include: '', exclude: '' };
+  return { seqs: '', seqBase: '', keys: true, releases: false, faders: false, masters: false, other: true, include: '', exclude: '' };
 }
 
 /** Per a les fonts guardades abans de la 1.9: el tipus es dedueix del nom */
@@ -47,15 +69,26 @@ const typ = (a) => (a && typeof a === 'object' && 't' in a ? a.t : typeof a === 
  */
 export function parseMa3(address, args) {
   const a = String(address || '');
-  let m = a.match(MA_SEQ);
+  let seq = null;
+  let dp = null;
   let master = null;
-  if (!m) {
-    m = a.match(MA_MASTER);
+  for (const re of customSeq) {
+    const m = a.match(re);
+    if (m) { seq = Number(m[1]); break; }
+  }
+  if (seq === null) {
+    for (const re of MA_SEQ) {
+      const m = a.match(re);
+      if (m) { dp = Number(m[1]); seq = Number(m[2]); break; }
+    }
+  }
+  if (seq === null) {
+    const m = a.match(MA_MASTER);
     if (!m) return null;
     master = `${m[1]}.${m[2]}`;
   }
   const list = args || [];
-  const out = { seq: master ? null : Number(m[2]), dp: master ? null : Number(m[1]), master, kind: 'other', func: '', pressed: false, info: '', value: null };
+  const out = { seq, dp, master, kind: 'other', func: '', pressed: false, info: '', value: null };
   if (!list.length || typ(list[0]) !== 's') return out;
   out.func = String(val(list[0]));
   const second = list[1];
@@ -84,7 +117,7 @@ const pct = (v, signed = false) => {
 export function ma3Text(address, args, { short = false } = {}) {
   const ma = parseMa3(address, args);
   if (!ma) return null;
-  const label = ma.master ? t('ma.master', { n: ma.master }) : ma.dp !== 1 ? t('ma.seqDp', { n: ma.seq, dp: ma.dp }) : t('ma.seq', { n: ma.seq });
+  const label = ma.master ? t('ma.master', { n: ma.master }) : ma.dp && ma.dp !== 1 ? t('ma.seqDp', { n: ma.seq, dp: ma.dp }) : t('ma.seq', { n: ma.seq });
   if (ma.kind === 'key') {
     const fn = ma.pressed ? ma.func : t('ma.released', { f: ma.func });
     return short || !ma.info ? `${label} · ${fn}` : `${label} · ${fn} · ${ma.info}`;
@@ -112,12 +145,18 @@ export function patternList(text) {
   return String(text || '').split(/[\n,]+/).map((p) => p.trim()).filter(Boolean);
 }
 
-/** Amb * o ?: patró complet (* = qualsevol cosa). Sense: l'adreça comença així. */
+/**
+ * Amb * o ?: patró complet (* = qualsevol cosa). Sense: aquesta adreça i tot el que penja d'ella
+ * (/cue/12 inclou /cue/12/start, però /14.14.1.7.1 no inclou /14.14.1.7.17).
+ */
 export function matchPattern(address, pattern) {
   const a = String(address || '');
   const p = String(pattern || '').trim();
   if (!p) return false;
-  if (!/[*?]/.test(p)) return a.startsWith(p);
+  if (!/[*?]/.test(p)) {
+    const base = p.replace(/\/+$/, '');
+    return a === base || a.startsWith(`${base}/`);
+  }
   const re = new RegExp(`^${p.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.')}$`);
   return re.test(a);
 }
@@ -142,8 +181,8 @@ const inRanges = (n, ranges) => ranges.some(([a, b]) => n >= a && n <= b);
 
 /**
  * Es desa aquest missatge d'aquesta font, i per què. Les proves de l'app (/larryspi/…) sempre passen.
- * → { pass, reason }: reason diu per què es filtra (seq, keys, releases, faders, masters, other, include, exclude)
- *   o, si es desa com a «altres missatges» de la MA3, 'other'.
+ * → { pass, reason }: reason diu per què es filtra (seq, keys, releases, faders, objects, other, include, exclude)
+ *   o, si es desa, si era un «altre missatge» ('other') o un altre objecte de la consola ('object').
  */
 export function filterVerdict(msg, src) {
   const keep = (reason = '') => ({ pass: true, reason });
@@ -159,6 +198,8 @@ export function filterVerdict(msg, src) {
   const ranges = parseSeqs(f.seqs);
   const ma = parseMa3(addr, msg.args);
   if (!ma) {
+    // Altres objectes de la consola (grups, presets, masters de versions noves…)
+    if (MA_OBJECT.test(addr)) return f.masters ? keep('object') : drop('objects');
     // A la MA3, la llista d'adreces només afecta els «altres missatges» (p. ex. /cmd)
     if (f.other === false) return drop('other');
     if (!listed) return drop('include');
@@ -166,7 +207,7 @@ export function filterVerdict(msg, src) {
     if (named && !named.some((n) => inRanges(n, ranges))) return drop('seq');
     return keep('other');
   }
-  if (ma.master) return f.masters ? keep() : drop('masters');
+  if (ma.master) return f.masters ? keep() : drop('objects');
   if (ranges && !inRanges(ma.seq, ranges)) return drop('seq');
   if (ma.kind === 'key') {
     if (ma.pressed) return f.keys !== false ? keep() : drop('keys');
