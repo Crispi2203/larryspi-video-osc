@@ -214,7 +214,7 @@ export function toNotesCSV(take, tags = take.tags || [], excludeTags = new Set()
   notesOf(take).forEach((e, i) => {
     rows.push([
       i + 1, e.t.toFixed(3), fmtTC(e.t, take.fps || 30), extTcText(take, e.t),
-      noteTags(e, tmap).map(tagName).join(', '), noteText(e), noteShown(e, excludeTags) ? t('csv.yes') : t('csv.no'),
+      noteTags(e, tmap).map(tagName).join(', '), noteText(e), noteShown(e, excludeTags) ? t('csv.yes') : t('csv.no'), e.by || '',
     ]);
   });
   return '\ufeff' + rows.map((r) => r.map(q).join(';')).join('\r\n');
@@ -233,7 +233,7 @@ export function toNotesTXT(take, tags = take.tags || []) {
   };
   const line = (e, skip = null) => {
     const names = noteTags(e, tmap).filter((g) => g.id !== skip).map(tagName);
-    const text = noteText(e) || t('notes.empty');
+    const text = (noteText(e) || t('notes.empty')) + (e.by ? `  — ${e.by}` : '');
     if (skip !== null) return `  ${when(e)}   ${text}${names.length ? `   (+ ${names.join(', ')})` : ''}`;
     return `  ${when(e)}   ${names.length ? `[${names.join(' · ')}] ` : ''}${text}`;
   };

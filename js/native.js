@@ -149,6 +149,19 @@ export function artTimeCode(h, m, s, f, type, stream = 0) {
   return u8;
 }
 
+/** La informació de la sessió que es pot ensenyar als mòbils del mando remoto */
+export function cleanSessionInfo(info) {
+  const i = info && typeof info === 'object' ? info : {};
+  const str = (v, n) => String(v == null ? '' : v).trim().slice(0, n);
+  return {
+    name: str(i.name, 80), device: str(i.device, 60), recording: Boolean(i.recording), paused: Boolean(i.paused),
+    elapsed: Number.isFinite(Number(i.elapsed)) ? Math.max(0, Number(i.elapsed)) : 0,
+    tags: (Array.isArray(i.tags) ? i.tags : []).slice(0, 12)
+      .map((g) => ({ id: str(g && g.id, 40), name: str(g && g.name, 40), color: /^#[0-9a-f]{6}$/i.test(String(g && g.color)) ? g.color : '#888888' }))
+      .filter((g) => g.id),
+  };
+}
+
 /* ------------------------------ «Socket» natiu ------------------------------ */
 /**
  * Fa de WebSocket per a OscClient: rep les mateixes ordres (hello, listen, ping, selftest)
@@ -163,6 +176,8 @@ export class NativeSocket {
     this.onerror = null;
     this.ports = [];
     this.lastIps = '';
+    // Mando remoto: el mòbil fa de punt de trobada (servidor /remoto de l'APK)
+    this.rh = { running: false, port: 0, error: null, code: null, info: null, remotes: new Map() };
     window.__lpNative = this;
     setTimeout(() => this.deliver(this.info()), 0);
     // Si canvia la wifi, la IP que es mostra s'actualitza sola
@@ -182,6 +197,7 @@ export class NativeSocket {
       type: 'info', name: 'LarrysPi VideoOSC Android', native: true,
       version: i.version || '', hostname: i.hostname || '', platform: i.platform || 'Android',
       ips, httpPort: null, httpsPort: null, wsPath: null, listening: this.ports,
+      remote: typeof native.hubStart === 'function' ? { native: true, urls: this.hubUrls(ips) } : null,
     };
   }
 
@@ -225,6 +241,14 @@ export class NativeSocket {
         let st = null;
         try { st = JSON.parse(native.artnet(JSON.stringify({ on: Boolean(m.on), port: Number(m.port) || 6454 }))); } catch (e) { st = { listening: false, port: Number(m.port) || 6454, error: String(e && e.message || e) }; }
         setTimeout(() => this.deliver({ type: 'artnet', ...(st || {}) }), 0);
+        break;
+      }
+      case 'session':
+        this.hubSession(m);
+        break;
+      case 'remote-ack': {
+        const r = this.rh.remotes.get(Number(m.to));
+        if (r) this.hubSend(r.id, { type: 'remote-ack', uid: String(m.uid || '').slice(0, 40), ok: Boolean(m.ok), reason: m.reason || null, t: Number.isFinite(m.t) ? m.t : null });
         break;
       }
       case 'ltc': {
@@ -289,6 +313,92 @@ export class NativeSocket {
     this.deliver({ type: 'ltc', ...(st || {}) });
   }
 
+  /* ---- Mando remoto (mateix protocol que el pont) ---- */
+  hubUrls(ips) {
+    if (!this.rh || !this.rh.running) return [];
+    return (ips || []).map((a) => `http://${a.address || a}:${this.rh.port}/remoto`);
+  }
+
+  hubSend(id, obj) {
+    try { native.hubSend(id, JSON.stringify(obj)); } catch { /* el mòbil ja no hi és */ }
+  }
+
+  hubPublic() {
+    return { id: 0, ...(this.rh.info || {}) };
+  }
+
+  hubPeers() {
+    const peers = [...this.rh.remotes.values()].filter((r) => r.code && r.code === this.rh.code).map((r) => ({ id: r.id, name: r.name }));
+    this.deliver({ type: 'remote-peers', peers });
+  }
+
+  hubState(r) {
+    this.hubSend(r.id, { type: 'remote-state', sessions: this.rh.code && r.code === this.rh.code ? [this.hubPublic()] : [] });
+  }
+
+  /** L'app obre, actualitza o tanca la sessió: {type:'session', on, code, info} */
+  hubSession(m) {
+    const h = this.rh;
+    const code = String(m.code || '').replace(/\D/g, '').slice(0, 8);
+    const on = Boolean(m.on) && code.length >= 4;
+    const before = h.code;
+    if (on && !h.running) {
+      let st = null;
+      try { st = JSON.parse(native.hubStart(8080)); } catch (e) { st = { ok: false, error: String(e && e.message || e) }; }
+      h.running = Boolean(st && st.ok);
+      h.port = h.running ? st.port : 0;
+      h.error = h.running ? null : (st && st.error) || 'error';
+    }
+    h.code = on && h.running ? code : null;
+    h.info = on ? cleanSessionInfo(m.info) : null;
+    for (const r of h.remotes.values()) if (r.code && (r.code === before || r.code === h.code)) this.hubState(r);
+    if (h.code) this.hubPeers();
+    if (!on && h.running) {
+      try { native.hubStop(); } catch { /* res */ }
+      h.running = false;
+      h.remotes.clear();
+    }
+    const ips = this.info().ips;
+    this.deliver({ type: 'session-status', ok: Boolean(h.code), urls: this.hubUrls(ips), error: on && !h.running ? h.error : null });
+  }
+
+  /** Cridat des de Java: [{ev:'open'|'msg'|'close', id, ip?, text?}] */
+  hub(list) {
+    const h = this.rh;
+    for (const e of list || []) {
+      if (e.ev === 'open') { h.remotes.set(e.id, { id: e.id, ip: e.ip || '', name: '', code: null }); continue; }
+      const r = h.remotes.get(e.id);
+      if (e.ev === 'close') {
+        if (r) { h.remotes.delete(e.id); if (r.code && r.code === h.code) this.hubPeers(); }
+        continue;
+      }
+      if (e.ev !== 'msg' || !r) continue;
+      let m;
+      try { m = JSON.parse(e.text); } catch { continue; }
+      if (m.type === 'remote-join') {
+        const code = String(m.code || '').replace(/\D/g, '').slice(0, 8);
+        if (!h.code || code !== h.code) {
+          setTimeout(() => this.hubSend(r.id, { type: 'remote-joined', ok: false, reason: 'code' }), 400);
+          continue;
+        }
+        r.code = code;
+        r.name = String(m.name || '').trim().slice(0, 40) || `#${r.id}`;
+        this.hubSend(r.id, { type: 'remote-joined', ok: true, sessions: [this.hubPublic()] });
+        this.hubPeers();
+      } else if (m.type === 'remote-send') {
+        const uid = String(m.uid || '').slice(0, 40);
+        if (!h.code || r.code !== h.code) { this.hubSend(r.id, { type: 'remote-ack', uid, ok: false, reason: 'nosession' }); continue; }
+        this.deliver({
+          type: 'remote-in', from: r.id, by: r.name, uid, kind: ['note', 'order', 'marker'].includes(m.kind) ? m.kind : 'note',
+          text: String(m.text || '').trim().slice(0, 500), tags: (Array.isArray(m.tags) ? m.tags : []).slice(0, 12).map((x) => String(x).slice(0, 40)),
+          ago: Math.min(120000, Math.max(0, Number(m.ago) || 0)),
+        });
+      } else if (m.type === 'ping') {
+        this.hubSend(r.id, { type: 'pong', id: m.id });
+      }
+    }
+  }
+
   /** Cridat des de Java si un port canvia d'estat */
   portStatus(list) {
     this.ports = list || [];
@@ -300,6 +410,7 @@ export class NativeSocket {
     try { native.listen('[]'); } catch { /* res */ }
     try { native.artnet(JSON.stringify({ on: false })); } catch { /* res */ }
     try { native.ltcStop(); } catch { /* res */ }
+    if (this.rh.running) { try { native.hubStop(); } catch { /* res */ } this.rh.running = false; }
     clearInterval(this.ipTimer);
     this.readyState = 3;
     if (window.__lpNative === this) window.__lpNative = null;

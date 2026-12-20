@@ -4,7 +4,7 @@ import {
   $, $$, el, fmtTime, fmtTC, fmtBytes, fmtClock, nowMs, toast, confirmDialog, debounce,
   contrastText, formatArgs, extForMime, eventText,
 } from './util.js';
-import { store, positions, newSource, MANUAL_SOURCE, effectiveSources, effectiveTags, tagName, NO_TAG } from './store.js';
+import { store, positions, newSource, MANUAL_SOURCE, remoteSource, effectiveSources, effectiveTags, tagName, NO_TAG } from './store.js';
 import { OscClient, matchSource, isIgnored, localNetworkPermission, msgText } from './osc.js';
 import { Media, mediaErrorText } from './media.js';
 import { OverlayModel, drawOverlay } from './overlay.js';
@@ -19,6 +19,8 @@ import { Saver } from './save.js';
 import { NoteTaker, isNote, noteTags, tagMap, overlayHooks, relocalizeTagsDialog } from './notes.js';
 import { fmtFrames, rateLabel } from './tcmath.js';
 import { filterVerdict, ma3Text, KINDS, INCLUDE_EXAMPLES, filterActive, shadowedBy, setSeqBases } from './filters.js';
+import { RemoteSession } from './session.js';
+import { APP_VERSION } from './version.js';
 
 const osc = new OscClient();
 const saver = new Saver(osc);
@@ -28,6 +30,7 @@ const recorder = new TakeRecorder();
 const liveModel = new OverlayModel();
 let review = null;
 let notesUi = null; // notes de direcció de la pestanya Gravar
+let remote = null; // mando remoto (1.10)
 let currentTab = 'grabar';
 let cameraOn = false;
 let wakeLock = null;
@@ -268,7 +271,7 @@ function updatePortBadges() {
 }
 
 function liveSources() {
-  return [...store.get('sources'), MANUAL_SOURCE];
+  return [...store.get('sources'), MANUAL_SOURCE, remoteSource()];
 }
 
 function renderLeds() {
@@ -388,13 +391,24 @@ function noteRx() {
   rxTimer = setTimeout(updateLinkUi, 2600);
 }
 
-function addMarker() {
-  if (!recorder.active) return;
+function addMarker(clientMs = nowMs(), by = '') {
+  if (!recorder.active) return null;
   markerN++;
-  const item = { sourceId: MANUAL_SOURCE.id, address: '/marca', args: [{ t: 's', v: t('rec.markerArg', { n: markerN }) }], from: 'manual', port: null, clientMs: nowMs(), manual: true };
-  liveModel.add(item, item.clientMs / 1000);
+  const item = { sourceId: MANUAL_SOURCE.id, address: '/marca', args: [{ t: 's', v: t('rec.markerArg', { n: markerN }) }], from: 'manual', port: null, clientMs, manual: true, by };
+  // En directe surt ara, encara que es desi a l'instant del primer toc al mando remoto
+  liveModel.add(item, nowMs() / 1000);
   const ev = recorder.addEvent(item);
   addFeed(item, MANUAL_SOURCE, ev);
+  return ev;
+}
+
+/** Ordre del mando remoto: es desa com una ordre OSC de la font «Remot» i surt a la imatge */
+function addRemoteOrder(item) {
+  if (!recorder.active) return null;
+  liveModel.add(item, nowMs() / 1000);
+  const ev = recorder.addEvent(item);
+  addFeed(item, remoteSource(), ev);
+  return ev;
 }
 
 /* =============================== Puente: estado =============================== */
@@ -1098,6 +1112,7 @@ function relocalize() {
   setStageHint(stageHint);
   showRenderStatus();
   if (review) review.relocalize();
+  if (remote) remote.render();
   if (game) game.relocalize();
   saver.relocalize();
   if (notesUi) notesUi.render();
@@ -1132,7 +1147,7 @@ function wire() {
   $('#btnRec').addEventListener('click', startRecording);
   $('#btnPause').addEventListener('click', () => (recorder.state === 'paused' ? recorder.resume() : recorder.pause()));
   $('#btnStop').addEventListener('click', stopRecording);
-  $('#btnMarker').addEventListener('click', addMarker);
+  $('#btnMarker').addEventListener('click', () => addMarker());
   $('#btnFlip').addEventListener('click', () => {
     if (recorder.active) { toast(t('toast.flipRec'), 'warn'); return; }
     store.set('camera.mode', store.get('camera.mode') === 'user' ? 'environment' : 'user');
@@ -1446,12 +1461,14 @@ async function init() {
   fillMimeSelect($('#renderMime'));
   fillPresetSelect();
   showRenderStatus();
+  $('#appVersion').textContent = `v${APP_VERSION}`;
   renderSources();
   bindInputs();
   await storage.init();
   review = new Review();
   review.addEventListener('save', (e) => saver.open({ kind: 'take', ...e.detail }));
   notesUi = new NoteTaker({ recorder, timecode });
+  remote = new RemoteSession({ osc, recorder, notes: notesUi, addOrder: addRemoteOrder, addMarker });
   review.addEventListener('takes', () => { if (currentTab === 'render') refreshRenderTab(); });
   wire();
   await osc.detectBridgeOrigin();
@@ -1478,7 +1495,7 @@ async function init() {
   review.refresh();
   requestAnimationFrame(liveLoop);
   // Para pruebas y depuración desde la consola
-  window.larryspi = { store, osc, media, recorder, review, storage, timecode, saver, notes: notesUi, liveModel };
+  window.larryspi = { store, osc, media, recorder, review, storage, timecode, saver, notes: notesUi, liveModel, remote };
 }
 
 init().catch((err) => {

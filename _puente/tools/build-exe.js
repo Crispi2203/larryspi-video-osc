@@ -23,7 +23,7 @@ const { writeZip } = require('./zip');
 
 const ROOT = path.join(__dirname, '..');                       // carpeta del puente
 const MODULES = ['bridge.js', 'send-test.js', 'lib/ws.js', 'lib/osc.js', 'lib/cert.js'];
-const APP_ENTRIES = ['index.html', 'manifest.webmanifest', 'sw.js', 'oauth.html', 'css', 'js', 'icons'];
+const APP_ENTRIES = ['index.html', 'remote.html', 'manifest.webmanifest', 'sw.js', 'oauth.html', 'css', 'js', 'icons'];
 const SOURCE_FILES = ['bridge.js', 'send-test.js', 'package.json', 'README.md', 'start-bridge.bat', 'start-bridge.command', 'larryspi-osc-bridge.service'];
 const EXECUTABLE_FILES = new Set(['bridge.js', 'send-test.js', 'start-bridge.command']);
 const FUSE = 'NODE_SEA_FUSE_fce680ab2cc467b6e072b8b5df1996b2';

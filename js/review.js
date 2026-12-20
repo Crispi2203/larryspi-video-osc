@@ -348,7 +348,7 @@ export class Review extends EventTarget {
       + (ev.id === this.currentId ? ' is-current' : '')
       + (ev.id === this.selectedId ? ' is-selected' : '');
     row.style.setProperty('--c', s ? s.color : NONE_COLOR);
-    const flags = [ev.edited ? tr('rev.flag.edited') : '', ev.manual ? tr('rev.flag.manual') : '', ev.paused ? tr('rev.flag.paused') : ''].filter(Boolean).join(', ');
+    const flags = [ev.edited ? tr('rev.flag.edited') : '', ev.manual ? tr('rev.flag.manual') : '', ev.paused ? tr('rev.flag.paused') : '', ev.by ? tr('rm.by', { by: ev.by }) : ''].filter(Boolean).join(', ');
     const chip = s
       ? `<span class="chip" style="--c:${escapeHtml(s.color)};--tc:${escapeHtml(s.textColor || '#000')}">${escapeHtml(s.name)}</span>`
       : `<span class="chip chip-none">${escapeHtml(tr('rev.unassigned'))}</span>`;
@@ -357,7 +357,7 @@ export class Review extends EventTarget {
     const tc = this.extTc(ev.t);
     row.innerHTML = `
       <button class="ev-main" type="button" data-id="${ev.id}" title="${escapeHtml(tr('rev.goTo', { t: fmtTime(ev.t) }))}">
-        <span class="ev-line1"><span class="ev-time">${fmtTime(ev.t)}</span>${tc ? `<span class="ev-tc">${tc.text}</span>` : ''}${chip}${flags ? `<span class="ev-flag">${flags}</span>` : ''}</span>
+        <span class="ev-line1"><span class="ev-time">${fmtTime(ev.t)}</span>${tc ? `<span class="ev-tc">${tc.text}</span>` : ''}${chip}${flags ? `<span class="ev-flag">${escapeHtml(flags)}</span>` : ''}</span>
         <span class="ev-text">${ma ? escapeHtml(ma) : `${escapeHtml(ev.address)}${args ? ` <span class="args">${escapeHtml(args)}</span>` : ''}`}${ev.note ? ` <span class="args">// ${escapeHtml(ev.note)}</span>` : ''}</span>
       </button>
       <button class="ev-edit" type="button" data-edit="${ev.id}" aria-label="${escapeHtml(tr('rev.editAria', { t: fmtTime(ev.t) }))}">${EDIT_ICON}</button>`;
@@ -375,7 +375,7 @@ export class Review extends EventTarget {
     const chips = tags.length
       ? tags.map((g) => `<span class="chip" style="--c:${escapeHtml(g.color)};--tc:${escapeHtml(contrastText(g.color))}">${escapeHtml(tagName(g))}</span>`).join('')
       : `<span class="chip chip-none">${escapeHtml(tr('notes.noTag'))}</span>`;
-    const flags = [ev.edited ? tr('rev.flag.edited') : '', ev.paused ? tr('rev.flag.paused') : '', shown ? '' : tr('notes.notRendered')].filter(Boolean).join(', ');
+    const flags = [ev.by ? tr('rm.by', { by: ev.by }) : '', ev.edited ? tr('rev.flag.edited') : '', ev.paused ? tr('rev.flag.paused') : '', shown ? '' : tr('notes.notRendered')].filter(Boolean).join(', ');
     const tc = this.extTc(ev.t);
     const text = noteText(ev);
     const vis = tr(ev.hidden ? 'notes.visOff' : 'notes.visOn');

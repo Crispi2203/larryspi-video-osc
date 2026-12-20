@@ -80,6 +80,7 @@ a { color: var(--y); }
 .brand-text { display: grid; }
 .brand-title { font: 900 19px/1.05 var(--font-ui); letter-spacing: 0.02em; color: #fff; white-space: nowrap; }
 .brand-title .y { color: var(--y); }
+.brand-title .brand-ver { margin-left: 4px; font: 700 0.62em/1 var(--font-osc); letter-spacing: 0; color: var(--ink-dim); vertical-align: 0.12em; }
 /* El subtítol no fa més ampla la marca: es talla a l'amplada del títol */
 .brand-sub {
   width: 0; min-width: 100%; margin-top: 4px;
@@ -136,6 +137,11 @@ a { color: var(--y); }
   /* Indica que hi ha més pestanyes a la dreta */
   .tabs { -webkit-mask-image: linear-gradient(90deg, #000 84%, transparent); mask-image: linear-gradient(90deg, #000 84%, transparent); }
   .tabs.at-end { -webkit-mask-image: none; mask-image: none; }
+}
+
+@media (max-width: 480px) {
+  /* En un mòbil la versió va sota el títol: així la capçalera no salta a dues files */
+  .brand-title .brand-ver { display: block; margin: 3px 0 0; font-size: 10.5px; line-height: 1; }
 }
 
 @media (max-width: 430px) {
@@ -842,3 +848,56 @@ input[type="radio"]:checked { border-color: var(--y); background: radial-gradien
   .tag-row { grid-template-columns: 46px minmax(0, 1fr) auto auto; }
   .tag-n { display: none; }
 }
+
+/* ------------------------------ Comandament remot (1.10) ------------------------------ */
+.note-recent .f-by { flex: none; margin-left: auto; font-size: 12px; color: var(--ink-dim); }
+.remote-badge { margin: 0; padding: 6px 10px; border-radius: 999px; background: rgba(98, 227, 196, 0.12); border: 1px solid rgba(98, 227, 196, 0.45); color: #BFF3E5; font-size: 13px; justify-self: start; }
+.remote-body { display: grid; gap: 10px; margin-top: 6px; }
+.remote-main { display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-start; }
+.remote-qr { flex: none; width: 176px; padding: 0; border-radius: 12px; overflow: hidden; background: #fff; box-shadow: 0 0 0 1px var(--line); }
+.remote-qr svg { display: block; width: 100%; height: auto; }
+.remote-info { flex: 1 1 240px; min-width: 0; display: grid; gap: 8px; align-content: start; }
+.remote-code { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; color: var(--ink-2); }
+.remote-code strong { font: 800 30px/1 var(--font-osc); letter-spacing: 0.12em; color: var(--y); font-variant-numeric: tabular-nums; }
+.remote-status { margin: 0; color: var(--ink); font-size: 14px; }
+.remote-links { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.remote-links a { font: 13px var(--font-osc); color: var(--ink-2); overflow-wrap: anywhere; }
+.remote-info > .btn { justify-self: start; }
+.remote-peers { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
+.remote-peers li { padding: 4px 10px; border-radius: 999px; background: var(--row-2); border: 1px solid var(--line-2); font-size: 13px; color: var(--ink-2); }
+
+/* La pàgina del mòbil (/remoto) */
+.rm-page { min-height: 100vh; }
+.rm-top { position: sticky; top: 0; z-index: 5; }
+.rm-main { max-width: 560px; margin: 0 auto; padding: 14px var(--gutter) 40px; display: grid; gap: 14px; }
+.rm-status { margin: 0; padding: 10px 14px; border-radius: 12px; background: var(--row-2); border: 1px solid var(--line-2); color: var(--ink); font-size: 14px; }
+.rm-status[data-kind="lost"], .rm-status[data-kind="wrong"] { border-color: var(--amber); background: rgba(255, 176, 32, 0.08); }
+.rm-status[hidden] { display: none; }
+.rm-card { display: grid; gap: 10px; padding: 14px; border-radius: var(--r-card); background: var(--card); border: 1px solid var(--card-line); }
+.rm-card > h2 { margin: 0; font: 800 15px/1.2 var(--font-ui); letter-spacing: 0.04em; text-transform: uppercase; color: var(--ink-2); }
+.rm-card > .help { margin: 0; font-size: 13px; }
+.rm-join .field { display: grid; gap: 6px; }
+.rm-code-in { font-size: 22px; letter-spacing: 0.2em; }
+.rm-error { margin: 0; color: #FF8A80; font-size: 14px; }
+.rm-session { display: grid; gap: 14px; }
+.rm-session[hidden], .rm-join[hidden] { display: none; }
+.rm-head-row { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.rm-head-row.rm-sub { font-size: 13px; color: var(--ink-dim); flex-wrap: wrap; }
+.rm-dot { flex: none; width: 12px; height: 12px; border-radius: 50%; background: var(--ink-faint); }
+.rm-dot[data-state="rec"] { background: var(--tally); box-shadow: 0 0 0 4px rgba(255, 59, 48, 0.25); animation: rm-pulse 1.4s ease-in-out infinite; }
+.rm-dot[data-state="paused"] { background: var(--amber); }
+.rm-dot[data-state="idle"] { background: var(--go); }
+@keyframes rm-pulse { 50% { opacity: 0.45; } }
+@media (prefers-reduced-motion: reduce) { .rm-dot[data-state="rec"] { animation: none; } }
+.rm-state { font-size: 17px; color: var(--ink); }
+.rm-clock { margin-left: auto; font: 700 22px var(--font-osc); color: var(--ink); font-variant-numeric: tabular-nums; }
+.rm-tags { display: flex; flex-wrap: wrap; gap: 8px; }
+.rm-marker { width: 100%; min-height: 48px; }
+.rm-sent { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.rm-sent li { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 2px 10px; padding: 8px 10px; border-radius: 10px; background: var(--row); border: 1px solid #222; }
+.rm-sent .rm-kind { grid-row: span 2; align-self: center; font: 800 11px var(--font-ui); letter-spacing: 0.05em; text-transform: uppercase; color: var(--ink-dim); }
+.rm-sent .rm-what { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); font-size: 14px; }
+.rm-sent .rm-res { font-size: 12.5px; color: var(--ink-dim); }
+.rm-sent li.is-ok .rm-res { color: var(--go); }
+.rm-sent li.is-fail .rm-res { color: #FF8A80; }
+.rm-sent:empty::after { content: "—"; color: var(--ink-faint); }

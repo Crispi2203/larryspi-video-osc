@@ -22,7 +22,7 @@ const { attachWebSocket } = require('./lib/ws');
 const { decodePacket, encodeMessage } = require('./lib/osc');
 const { ensureCertificates } = require('./lib/cert');
 
-const VERSION = '1.9.2';
+const VERSION = '1.10.0';
 
 /* ------------------------------ Ejecutable (Node SEA) ------------------------------ */
 // Dentro del ejecutable, Node, el puente y la app web viajan en un solo archivo (assets «app/…»).
@@ -156,7 +156,7 @@ function localAddresses() {
 }
 
 /* ------------------------------ Clientes WebSocket ------------------------------ */
-const clients = new Set(); // { conn, ports:Set<number>, id, artnet:number|null }
+const clients = new Set(); // { conn, ports:Set<number>, id, artnet:number|null, session, remote }
 let clientSeq = 0;
 
 function broadcast(obj, filterPort = null) {
@@ -361,6 +361,7 @@ function info() {
     listening: portsStatus(),
     artnet: artnetStatus(),
     servesApp: Boolean(opts.app),
+    remote: { path: '/remoto', urls: remoteUrls() },
     runtime: IS_EXE ? 'exe' : 'node',
     save: opts.save ? { dir: opts.saveDir } : null,
     time: now(),
@@ -372,9 +373,106 @@ function helloInfo() {
   return { ...info(), saveToken: opts.save ? SAVE_TOKEN : null };
 }
 
+/* ------------------------------ Mando remoto ------------------------------ */
+// Una app que graba abre una sesión con un código; los móviles del mando remoto (/remoto) se unen con
+// ese código y le mandan notas, órdenes y marcas. El puente solo reparte: quien graba decide y confirma.
+
+/** Enlaces del mando remoto en esta red (http si se puede: así el móvil no ve el aviso del certificado) */
+function remoteUrls() {
+  const port = opts.httpPort || (httpsServer && opts.httpsPort) || null;
+  if (!port || !opts.app) return [];
+  const scheme = opts.httpPort ? 'http' : 'https';
+  return localAddresses().filter((a) => !a.internal).map((a) => `${scheme}://${a.address}:${port}/remoto`);
+}
+
+const cleanCode = (v) => String(v || '').replace(/\D/g, '').slice(0, 8);
+const short = (v, n) => String(v == null ? '' : v).trim().slice(0, n);
+
+function cleanInfo(info) {
+  const i = info && typeof info === 'object' ? info : {};
+  const tags = (Array.isArray(i.tags) ? i.tags : []).slice(0, 12).map((g) => ({
+    id: short(g && g.id, 40), name: short(g && g.name, 40), color: /^#[0-9a-f]{6}$/i.test(String(g && g.color)) ? g.color : '#888888',
+  })).filter((g) => g.id);
+  return {
+    name: short(i.name, 80), device: short(i.device, 60), recording: Boolean(i.recording), paused: Boolean(i.paused),
+    elapsed: Number.isFinite(Number(i.elapsed)) ? Math.max(0, Number(i.elapsed)) : 0, tags,
+  };
+}
+
+const recordersOf = (code) => [...clients].filter((c) => c.session && c.session.code === code);
+const remotesOf = (code) => [...clients].filter((c) => c.remote && c.remote.code === code);
+const sessionPublic = (c) => ({ id: c.id, ...c.session.info });
+
+function sendPeers(code) {
+  const peers = remotesOf(code).map((r) => ({ id: r.id, name: r.remote.name }));
+  for (const rec of recordersOf(code)) rec.conn.sendJSON({ type: 'remote-peers', peers });
+}
+
+function sendSessionTo(remote) {
+  remote.conn.sendJSON({ type: 'remote-state', sessions: recordersOf(remote.remote.code).map(sessionPublic) });
+}
+
+function onRemoteMessage(client, msg) {
+  const { conn } = client;
+  switch (msg.type) {
+    case 'session': {
+      const before = client.session && client.session.code;
+      const code = cleanCode(msg.code);
+      client.session = msg.on && code.length >= 4 ? { code, info: cleanInfo(msg.info) } : null;
+      if (before && (!client.session || before !== code)) {
+        for (const r of remotesOf(before)) sendSessionTo(r);
+      }
+      if (client.session) {
+        for (const r of remotesOf(code)) sendSessionTo(r);
+        sendPeers(code);
+        if (!before) log(`→ Sesión de mando remoto abierta (#${client.id})`);
+      }
+      conn.sendJSON({ type: 'session-status', ok: Boolean(client.session), urls: remoteUrls() });
+      return true;
+    }
+    case 'remote-join': {
+      const code = cleanCode(msg.code);
+      const name = short(msg.name, 40) || `#${client.id}`;
+      const recs = code ? recordersOf(code) : [];
+      if (!recs.length) {
+        // Un poco de espera: probar códigos a ciegas no sale a cuenta
+        setTimeout(() => conn.sendJSON({ type: 'remote-joined', ok: false, reason: 'code' }), 400);
+        return true;
+      }
+      const prev = client.remote && client.remote.code;
+      client.remote = { code, name };
+      conn.sendJSON({ type: 'remote-joined', ok: true, sessions: recs.map(sessionPublic) });
+      sendPeers(code);
+      if (prev && prev !== code) sendPeers(prev);
+      log(`→ Mando remoto «${name}» unido (#${client.id})`);
+      return true;
+    }
+    case 'remote-send': {
+      const uid = short(msg.uid, 40);
+      const recs = client.remote ? recordersOf(client.remote.code) : [];
+      if (!recs.length) { conn.sendJSON({ type: 'remote-ack', uid, ok: false, reason: 'nosession' }); return true; }
+      const kind = ['note', 'order', 'marker'].includes(msg.kind) ? msg.kind : 'note';
+      const out = {
+        type: 'remote-in', from: client.id, by: client.remote.name, uid, kind,
+        text: short(msg.text, 500), tags: (Array.isArray(msg.tags) ? msg.tags : []).slice(0, 12).map((x) => short(x, 40)),
+        ago: Math.min(120000, Math.max(0, Number(msg.ago) || 0)),
+      };
+      for (const r of recs) r.conn.sendJSON(out);
+      return true;
+    }
+    case 'remote-ack': {
+      const to = [...clients].find((c) => c.id === Number(msg.to) && c.remote);
+      if (to) to.conn.sendJSON({ type: 'remote-ack', uid: short(msg.uid, 40), ok: Boolean(msg.ok), reason: msg.reason ? short(msg.reason, 40) : null, t: Number.isFinite(msg.t) ? msg.t : null });
+      return true;
+    }
+    default:
+      return false;
+  }
+}
+
 /* ------------------------------ Conexiones WebSocket ------------------------------ */
 function onWsConnection(conn) {
-  const client = { conn, ports: new Set(), id: ++clientSeq, artnet: null };
+  const client = { conn, ports: new Set(), id: ++clientSeq, artnet: null, session: null, remote: null };
   clients.add(client);
   log(`→ App conectada (#${client.id}) desde ${conn.remote}`);
   conn.sendJSON(helloInfo());
@@ -382,6 +480,7 @@ function onWsConnection(conn) {
   conn.on('message', (text) => {
     let msg;
     try { msg = JSON.parse(text); } catch { return; }
+    if (msg && onRemoteMessage(client, msg)) return;
     switch (msg.type) {
       case 'hello':
         conn.sendJSON(helloInfo());
@@ -438,8 +537,12 @@ function onWsConnection(conn) {
   });
 
   conn.on('close', () => {
+    const remoteCode = client.remote && client.remote.code;
+    const sessionCode = client.session && client.session.code;
     clients.delete(client);
-    log(`← App desconectada (#${client.id})`);
+    log(`← ${client.remote ? `Mando remoto «${client.remote.name}»` : 'App'} desconectado (#${client.id})`);
+    if (remoteCode) sendPeers(remoteCode);
+    if (sessionCode) for (const r of remotesOf(sessionCode)) sendSessionTo(r);
     syncPorts();
     syncArtnet();
   });
@@ -586,6 +689,7 @@ function serve(req, res) {
     res.writeHead(200, { 'Content-Type': 'application/x-x509-ca-cert', 'Content-Disposition': 'attachment; filename="larryspi-ca.crt"' }).end(caCertPem);
     return;
   }
+  if (pathname === '/remoto' || pathname === '/remote' || pathname === '/remoto/') pathname = '/remote.html';
   if (!opts.app) {
     res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' })
       .end('LarrysPi OSC Bridge funcionando. No se ha encontrado la carpeta de la app (usa --app).');
@@ -633,7 +737,7 @@ async function main() {
   if (opts.httpPort) {
     httpServer = http.createServer(serve);
     httpServer.requestTimeout = 0; // vídeos grandes: sin límite de 5 minutos por petición
-    attachWebSocket(httpServer, '/osc', onWsConnection);
+    attachWebSocket(httpServer, ['/osc', '/remote'], onWsConnection);
     if (!(await listen(httpServer, opts.httpPort, 'HTTP'))) httpServer = null;
   }
   if (opts.httpsPort) {
@@ -646,7 +750,7 @@ async function main() {
       caCertPem = certs.caCertPem;
       httpsServer = https.createServer({ key: certs.key, cert: certs.cert }, serve);
       httpsServer.requestTimeout = 0;
-      attachWebSocket(httpsServer, '/osc', onWsConnection);
+      attachWebSocket(httpsServer, ['/osc', '/remote'], onWsConnection);
       if (!(await listen(httpsServer, opts.httpsPort, 'HTTPS'))) httpsServer = null;
       if (certs.regenerated) log('  (certificado HTTPS generado para las IP actuales)');
     } catch (err) {

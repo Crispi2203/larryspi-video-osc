@@ -207,6 +207,7 @@ export class TakeRecorder extends EventTarget {
     };
     if (paused) ev.paused = true;
     if (evt.manual) ev.manual = true;
+    if (evt.by) ev.by = String(evt.by).slice(0, 40);
     if (Array.isArray(evt.tags)) ev.tags = evt.tags.slice();
     this.take.events.push(ev);
     this.dirty = true;
