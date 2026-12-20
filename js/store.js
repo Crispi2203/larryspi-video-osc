@@ -35,6 +35,17 @@ export const NOTES_SOURCE = {
   position: 'bottom-left', format: 'args', size: 1, opacity: 0.92, duration: 6, maxLines: 2, showTime: false, offsetMs: 0, builtin: true,
 };
 
+/** Fuente fija de las órdenes que llegan del mando remoto (otro móvil de la red). Se dibuja como el OSC. */
+export const REMOTE_SOURCE = {
+  id: 'remote', name: 'Remot', color: '#62E3C4', textColor: '#0B2A23', enabled: true, port: '', ipFilter: '', prefix: '',
+  position: 'bottom-center', format: 'args', size: 1, opacity: 0.92, duration: 4, maxLines: 2, showTime: false, offsetMs: 0, builtin: true,
+};
+
+/** La fuente del mando remoto con el nombre en el idioma actual */
+export function remoteSource() {
+  return { ...REMOTE_SOURCE, name: t('rm.source') };
+}
+
 /** La fuente de notas con el nombre en el idioma actual y la posición y duración configuradas */
 export function notesSource() {
   const n = store.get('notes') || {};
@@ -53,6 +64,7 @@ export function effectiveSources(take, current) {
   for (const s of (take && take.sources) || []) out.push({ ...s, ...(cur.get(s.id) || {}), enabled: true });
   for (const s of cur.values()) if (!out.some((x) => x.id === s.id)) out.push({ ...s, enabled: true });
   out.push({ ...MANUAL_SOURCE });
+  out.push(remoteSource());
   out.push(notesSource());
   return out;
 }
@@ -139,6 +151,8 @@ export function defaults() {
     save: { autoTake: 'off', autoRender: 'off' },
     // Notas de dirección: etiquetas (nombre y color) y cómo salen en el render
     notes: { tags: defaultTags(), position: 'bottom-left', duration: 6 },
+    // Mando remoto (1.10): otros dispositivos de la red anotan notas, órdenes y marcas con un código
+    remote: { on: false, code: '' },
     render: {
       preset: 'alta', resolution: '1080', fps: 'source', videoBitrate: 10, audioBitrate: 192, mimeType: 'auto',
       exclude: [], excludeTags: [], timecode: true, clock: false, title: false,

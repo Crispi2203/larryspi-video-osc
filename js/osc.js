@@ -1,4 +1,5 @@
 // Cliente del puente OSC (WebSocket), sincronía de reloj, asignación a fuentes y modo demostración
+import { APP_VERSION } from './version.js';
 import { nowMs, isPrivateHost } from './util.js';
 import { store } from './store.js';
 import { t, getLang } from './i18n.js';
@@ -178,7 +179,7 @@ export class OscClient extends EventTarget {
         this.scheduleReconnect();
       }
     };
-    this.send({ type: 'hello', client: 'LarrysPiVideoOSC', version: '1.9.2' });
+    this.send({ type: 'hello', client: 'LarrysPiVideoOSC', version: APP_VERSION });
     this.sendPorts();
     this.startPing();
     this.setStatus('on', 'osc.st.connected');
@@ -291,6 +292,11 @@ export class OscClient extends EventTarget {
         break;
       case 'selftest':
         this.emit('selftest', m);
+        break;
+      case 'remote-in':
+      case 'remote-peers':
+      case 'session-status':
+        this.emit('remote', m);
         break;
       default:
         break;

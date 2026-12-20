@@ -39,7 +39,7 @@
   <div class="brand">
     <img class="brand-logo" src="icons/logo.png" alt="Larry's Pi" width="50" height="64">
     <div class="brand-text">
-      <div class="brand-title">LARRYS<span class="y">PI</span>VIDEOOSC</div>
+      <div class="brand-title">LARRYS<span class="y">PI</span>VIDEOOSC <span class="brand-ver" id="appVersion"></span></div>
       <div class="brand-sub" data-i18n="brand.sub">VÍDEO · OSC · MA3 · QLAB</div>
     </div>
   </div>
@@ -126,6 +126,7 @@
           <button class="icon-btn" id="btnNoteCancel" type="button" hidden data-i18n-aria="notes.discard" data-i18n-title="notes.discard">×</button>
         </div>
         <ol class="note-recent" id="noteRecent" hidden data-i18n-aria="notes.recent"></ol>
+        <p class="remote-badge" id="remoteBadge" role="status" hidden></p>
         <p class="help" data-i18n="notes.help"></p>
       </section>
       <div class="meters">
@@ -352,6 +353,26 @@
     <div class="status-box" id="bridgeStatus" data-state="off"></div>
     <label class="check web-only"><input type="checkbox" data-bind="osc.autoConnect"><span data-i18n="osc.autoConnect"></span></label>
     <label class="check"><input type="checkbox" data-bind="osc.demo"><span data-i18n="osc.demo"></span></label>
+  </fieldset>
+
+  <fieldset class="group" id="remoteGroup">
+    <legend data-i18n="rm.title">Mando remoto</legend>
+    <p class="help" data-i18n="rm.help"></p>
+    <label class="check"><input type="checkbox" id="remoteOn" data-bind="remote.on"><span data-i18n="rm.enable"></span></label>
+    <div class="remote-body" id="remoteBody" hidden>
+      <div class="remote-main">
+        <div class="remote-qr" id="remoteQr" hidden></div>
+        <div class="remote-info">
+          <p class="remote-code"><span data-i18n="rm.code">Codi</span> <strong id="remoteCode"></strong>
+            <button class="btn btn-sm btn-ghost" id="btnRemoteCode" type="button" data-i18n="rm.newCode">Codi nou</button></p>
+          <p class="remote-status" id="remoteStatus" role="status"></p>
+          <ul class="remote-links" id="remoteLinks" hidden></ul>
+          <button class="btn btn-sm" id="btnRemoteCopy" type="button" hidden data-i18n="rm.copy">Copia l'enllaç</button>
+          <ul class="remote-peers" id="remotePeers" hidden data-i18n-aria="rm.peers"></ul>
+        </div>
+      </div>
+      <p class="help" data-i18n="rm.howto"></p>
+    </div>
   </fieldset>
 
   <fieldset class="group web-only" id="offlineGroup">

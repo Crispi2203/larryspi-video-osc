@@ -161,6 +161,13 @@ export class NoteTaker {
     this.updateDraft();
   }
 
+  /** Nota que ha arribat del mando remoto: surt a la llista de darreres notes amb qui l'ha escrita */
+  addRemote(ev) {
+    this.recent.unshift(ev);
+    this.recent.length = Math.min(this.recent.length, 3);
+    this.renderRecent();
+  }
+
   /** Nova presa: es buida la llista de darreres notes */
   onStart() {
     this.draft = null;
@@ -207,7 +214,8 @@ export class NoteTaker {
     this.recentList.replaceChildren(...this.recent.map((ev) => el('li', {},
       el('span', { class: 'f-time' }, fmtTime(ev.t, 1)),
       ...noteTags(ev, map).map(tagChip),
-      el('span', { class: 'f-text' }, noteText(ev) || '—'))));
+      el('span', { class: 'f-text' }, noteText(ev) || '—'),
+      ev.by ? el('span', { class: 'f-by' }, ev.by) : null)));
     this.recentList.hidden = !this.recent.length;
   }
 }

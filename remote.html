@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="ca">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0A0A0A">
+<meta name="color-scheme" content="dark">
+<title>LarrysPiVideoOSC · Comandament remot</title>
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body class="rm-page">
+<header class="topbar rm-top">
+  <div class="brand">
+    <img class="brand-logo" src="icons/logo.png" alt="Larry's Pi" width="50" height="64">
+    <div class="brand-text">
+      <div class="brand-title">LARRYS<span class="y">PI</span>VIDEOOSC <span class="brand-ver" id="appVersion"></span></div>
+      <div class="brand-sub" data-i18n="rmp.sub">COMANDAMENT REMOT</div>
+    </div>
+  </div>
+  <div class="top-actions">
+    <div class="lang" role="group" aria-label="Idioma" data-i18n-aria="lang.group">
+      <button type="button" data-lang="ca" aria-pressed="true">CA</button>
+      <button type="button" data-lang="es" aria-pressed="false">ES</button>
+    </div>
+  </div>
+</header>
+<div class="hazard" aria-hidden="true"></div>
+
+<main class="rm-main">
+  <p class="rm-status" id="rmStatus" role="status"></p>
+
+  <form class="rm-card rm-join" id="rmJoin" hidden autocomplete="off">
+    <label class="field"><span data-i18n="rmp.name">El teu nom</span>
+      <input class="input" id="rmName" maxlength="40" data-i18n-ph="rmp.namePh" autocomplete="nickname" enterkeyhint="next"></label>
+    <label class="field"><span data-i18n="rmp.code">Codi de la sessió</span>
+      <input class="input input-mono rm-code-in" id="rmCode" maxlength="8" inputmode="numeric" pattern="[0-9]*" data-i18n-ph="rmp.codePh" enterkeyhint="go"></label>
+    <p class="rm-error" id="rmJoinError" role="alert" hidden></p>
+    <button class="btn btn-primary" type="submit" data-i18n="rmp.join">Connecta</button>
+    <p class="help" data-i18n="rmp.joinHelp"></p>
+  </form>
+
+  <div class="rm-session" id="rmSession" hidden>
+    <section class="rm-card rm-head">
+      <div class="rm-head-row">
+        <span class="rm-dot" id="rmDot" aria-hidden="true"></span>
+        <strong class="rm-state" id="rmState"></strong>
+        <span class="rm-clock" id="rmClock"></span>
+      </div>
+      <div class="rm-head-row rm-sub">
+        <span id="rmShow"></span>
+        <span class="spacer"></span>
+        <span id="rmWho"></span>
+        <button class="btn btn-sm btn-ghost" id="rmChange" type="button" data-i18n="rmp.change">Canvia</button>
+      </div>
+    </section>
+
+    <section class="rm-card" aria-labelledby="rmNoteTitle">
+      <h2 id="rmNoteTitle" data-i18n="rmp.note">Nota</h2>
+      <div class="note-tags rm-tags" id="rmTags" role="group"></div>
+      <div class="note-compose">
+        <input class="input" id="rmNoteText" maxlength="500" data-i18n-ph="rmp.notePh" enterkeyhint="send" autocomplete="off">
+        <button class="btn btn-primary" id="rmNoteSave" type="button" data-i18n="rmp.save">Anota</button>
+      </div>
+    </section>
+
+    <section class="rm-card" aria-labelledby="rmOrderTitle">
+      <h2 id="rmOrderTitle" data-i18n="rmp.order">Ordre</h2>
+      <p class="help" data-i18n="rmp.orderHelp"></p>
+      <div class="note-compose">
+        <input class="input" id="rmOrderText" maxlength="500" data-i18n-ph="rmp.orderPh" enterkeyhint="send" autocomplete="off">
+        <button class="btn" id="rmOrderSend" type="button" data-i18n="rmp.send">Envia</button>
+      </div>
+      <button class="btn btn-marker rm-marker" id="rmMarker" type="button" data-i18n="rmp.marker">Marca</button>
+    </section>
+
+    <section class="rm-card" aria-labelledby="rmSentTitle">
+      <h2 id="rmSentTitle" data-i18n="rmp.sentTitle">Enviat</h2>
+      <ol class="rm-sent" id="rmSent"></ol>
+    </section>
+  </div>
+</main>
+<script type="module" src="js/remote.js"></script>
+</body>
+</html>

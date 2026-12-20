@@ -37,7 +37,7 @@ jobs:
         run: |
           rm -rf _android/app/src/main/assets/www
           mkdir -p _android/app/src/main/assets/www
-          cp -r index.html manifest.webmanifest css js icons _android/app/src/main/assets/www/
+          cp -r index.html remote.html manifest.webmanifest css js icons _android/app/src/main/assets/www/
 
       - name: Compilar
         env:

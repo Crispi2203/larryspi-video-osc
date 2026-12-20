@@ -155,12 +155,13 @@ class WSConnection extends EventEmitter {
  * onConnection(conn) se llama por cada cliente aceptado en `path`.
  */
 function attachWebSocket(server, path, onConnection) {
+  const paths = Array.isArray(path) ? path : [path];
   server.on('upgrade', (req, socket, head) => {
     let pathname = '/';
     try { pathname = new URL(req.url, 'http://x').pathname; } catch { /* nada */ }
     const key = req.headers['sec-websocket-key'];
     const upgrade = String(req.headers.upgrade || '').toLowerCase();
-    if (pathname !== path || upgrade !== 'websocket' || !key) {
+    if (!paths.includes(pathname) || upgrade !== 'websocket' || !key) {
       socket.end('HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n');
       return;
     }

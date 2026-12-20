@@ -52,6 +52,8 @@ public class MainActivity extends Activity {
     private ArtNetTc artnet;
     private LtcReader ltc;
     private FileSaver saver;
+    private RemoteServer hub;
+    private JsQueue hubQueue;
     private PermissionRequest pendingPermission;
     private ValueCallback<Uri[]> fileCallback;
 
@@ -81,6 +83,23 @@ public class MainActivity extends Activity {
         artnet = new ArtNetTc(this, web, osc);
         ltc = new LtcReader(this, web, osc);
         saver = new FileSaver(this);
+        hubQueue = new JsQueue(web, "hub", 400);
+        hub = new RemoteServer(path -> getAssets().open(path), new RemoteServer.Events() {
+            @Override
+            public void onOpen(int id, String ip) {
+                hubQueue.add("{\"ev\":\"open\",\"id\":" + id + ",\"ip\":" + RemoteServer.quote(ip) + "}");
+            }
+
+            @Override
+            public void onMessage(int id, String text) {
+                hubQueue.add("{\"ev\":\"msg\",\"id\":" + id + ",\"text\":" + RemoteServer.quote(text) + "}");
+            }
+
+            @Override
+            public void onClose(int id) {
+                hubQueue.add("{\"ev\":\"close\",\"id\":" + id + "}");
+            }
+        });
         web.addJavascriptInterface(new NativeBridge(), "LarrysPiNative");
         web.setWebViewClient(new AssetClient());
         web.setWebChromeClient(new Chrome());
@@ -304,6 +323,7 @@ public class MainActivity extends Activity {
         osc.closeAll();
         artnet.close();
         ltc.stop();
+        hub.stop();
         web.destroy();
         super.onDestroy();
     }
@@ -356,6 +376,32 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public String info() {
             return osc.info();
+        }
+
+        /** Mando remoto: engega el servidor /remoto al port demanat (o el següent lliure) */
+        @JavascriptInterface
+        public String hubStart(int port) {
+            try {
+                int p = hub.start(port > 0 ? port : 8080);
+                return "{\"ok\":true,\"port\":" + p + "}";
+            } catch (Exception e) {
+                return "{\"ok\":false,\"error\":" + RemoteServer.quote(String.valueOf(e.getMessage())) + "}";
+            }
+        }
+
+        @JavascriptInterface
+        public void hubStop() {
+            hub.stop();
+        }
+
+        @JavascriptInterface
+        public boolean hubSend(int id, String text) {
+            return text != null && hub.send(id, text);
+        }
+
+        @JavascriptInterface
+        public void hubClose(int id) {
+            hub.close(id);
         }
 
         @JavascriptInterface
