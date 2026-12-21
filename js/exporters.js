@@ -78,10 +78,10 @@ export function toCSV(take, sources, tags = take.tags || []) {
   return '﻿' + rows.map((r) => r.map(q).join(';')).join('\r\n');
 }
 
-function cueEnd(list, i, dur) {
-  // La marca dura lo configurado, o hasta la siguiente de la misma fuente si llega antes
+function cueEnd(list, i, dur, placeOf = null) {
+  // La marca dura lo configurado, o hasta la siguiente de la misma fuente (y del mismo sitio, si se indica) si llega antes
   const e = list[i];
-  const next = list.slice(i + 1).find((x) => x.sourceId === e.sourceId);
+  const next = list.slice(i + 1).find((x) => x.sourceId === e.sourceId && (!placeOf || placeOf(x) === placeOf(e)));
   const end = e.t + dur;
   return next && next.t < end ? Math.max(e.t + 0.04, next.t) : end;
 }
@@ -128,7 +128,7 @@ function assColor(hex, alpha = 0) {
 
 const assText = (s) => String(s).replace(/\\/g, '/').replace(/[{}]/g, (c) => (c === '{' ? '(' : ')')).replace(/\r?\n/g, ' ');
 
-export function toASS(take, sources, { exclude = new Set(), width, height, overlay = {}, timecode = false, fps = 30, hide = null, textOf = null } = {}) {
+export function toASS(take, sources, { exclude = new Set(), width, height, overlay = {}, timecode = false, fps = 30, hide = null, textOf = null, positionOf = null } = {}) {
   const W = width || take.width || 1920;
   const H = height || take.height || 1080;
   const unit = Math.round(Math.min(W, H) * 0.04 * (Number(overlay.scale) || 1));
@@ -150,11 +150,19 @@ export function toASS(take, sources, { exclude = new Set(), width, height, overl
   });
   styles.push(`Style: TC,Courier New,${Math.round(unit)},&H00E4EFF4,&H000000FF,&H59140C08,&H59140C08,1,0,0,0,100,100,0,0,3,${Math.round(unit * 0.25)},0,${ASS_ALIGN[overlay.tcPosition] || 3},${margin},${margin},${margin},1`);
   styles.push(`Style: TCX,Courier New,${Math.round(unit * 1.05)},&H00E4EFF4,&H000000FF,&H40140C08,&H40140C08,1,0,0,0,100,100,0,0,3,${Math.round(unit * 0.25)},0,${ASS_ALIGN[overlay.extTcPosition] || 2},${margin},${margin},${margin},1`);
+  // Lloc de cada marca: el de la font, o el propi de l'etiqueta de la nota
+  const placeOf = (e) => (positionOf && positionOf(e)) || (map.get(e.sourceId) || {}).position;
   const lines = list.map((e, i) => {
     const s = map.get(e.sourceId);
     const st = `${assText(s.name).replace(/,/g, ' ')}_${s.id.slice(0, 4)}`;
     const a = srtTime(e.t).ass;
-    const b = srtTime(cueEnd(list, i, Number(s.duration) || 4)).ass;
+    const b = srtTime(cueEnd(list, i, Number(s.duration) || 4, placeOf)).ass;
+    // Una nota amb el lloc propi de la seva etiqueta: alineació i marges només per a aquesta línia
+    const own = positionOf && positionOf(e);
+    if (own && own !== s.position && ASS_ALIGN[own]) {
+      const [ml, mr] = sideMargins(own);
+      return `Dialogue: 0,${a},${b},${st},,${ml},${mr},${margin},,{\\an${ASS_ALIGN[own]}}${assText(s.name)}  ${assText(markText(e, s, textOf))}`;
+    }
     return `Dialogue: 0,${a},${b},${st},,0,0,0,,${assText(s.name)}  ${assText(markText(e, s, textOf))}`;
   });
   const track = take.tc && take.tc.track;

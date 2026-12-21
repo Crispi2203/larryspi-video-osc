@@ -5,7 +5,7 @@ import { defaultFilter, inferKind } from './filters.js';
 
 const KEY = 'larryspi-videoosc-settings-v1';
 
-const POSITION_KEYS = ['top-left', 'top-center', 'top-right', 'middle-left', 'middle-right', 'bottom-left', 'bottom-center', 'bottom-right'];
+export const POSITION_KEYS = ['top-left', 'top-center', 'top-right', 'middle-left', 'middle-right', 'bottom-left', 'bottom-center', 'bottom-right'];
 
 /** { 'top-left': 'A dalt a l'esquerra', ... } en l'idioma actual */
 export function positions() {
@@ -20,7 +20,7 @@ export const SOURCE_PRESETS = {
   any: { name: '', color: '#8F9BB0', port: '', position: 'bottom-left', format: 'full' },
 };
 
-/** Fuente fija para las marcas manuales (botón Marca); no participa en la asignación de OSC. */
+/** Fuente fija para las marcas manuales de las tomas anteriores a la 1.11 (ya no hay botón Marca); no participa en la asignación de OSC. */
 export const MANUAL_SOURCE = {
   id: 'manual', name: 'Marca', color: '#F2F2F2', textColor: '#111111', enabled: true, port: '', ipFilter: '', prefix: '',
   position: 'top-center', format: 'args', size: 1, opacity: 0.9, duration: 3, maxLines: 1, showTime: false, offsetMs: 0, builtin: true,

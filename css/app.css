@@ -459,7 +459,9 @@ input[type="radio"]:checked { border-color: var(--y); background: radial-gradien
 .timeline { width: 100%; height: 44px; border-radius: var(--r-input); background: var(--well); border: 1px solid var(--line); cursor: pointer; touch-action: none; display: block; }
 .player-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .player-tools .icon-btn svg { width: 18px; height: 18px; }
-.review-tc { font: 900 22px var(--font-ui); font-variant-numeric: tabular-nums; padding: 0 6px; }
+.review-tc { font: 900 22px var(--font-ui); font-variant-numeric: tabular-nums; padding: 2px 6px; background: none; border: 1px dashed var(--line); border-radius: 8px; color: inherit; cursor: text; }
+.review-tc:hover, .review-tc:focus-visible { border-color: var(--line-2); background: var(--well); }
+.review-tc-input { width: 10.5ch; font-size: 18px; text-align: center; }
 .tc-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .tc-tools .input { flex: 0 1 170px; width: auto; }
 .review-tcx { display: inline-flex; align-items: center; gap: 8px; margin-right: 4px; font: 800 19px var(--font-osc); font-variant-numeric: tabular-nums; }
@@ -835,6 +837,7 @@ input[type="radio"]:checked { border-color: var(--y); background: radial-gradien
 .tagsdlg { width: min(540px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); }
 .tag-rows { list-style: none; margin: 0 0 12px; padding: 0; display: grid; gap: 8px; }
 .tag-row { display: grid; grid-template-columns: 16px 46px minmax(0, 1fr) auto auto; gap: 8px; align-items: center; }
+.tag-row .tag-pos { grid-column: 3 / -1; margin-top: -2px; }
 .tag-n { font: 700 12px var(--font-osc); color: var(--ink-faint); text-align: right; }
 .tag-color { width: 46px; height: 40px; padding: 3px; border-radius: 10px; border: 1px solid var(--line-2); background: var(--well); cursor: pointer; }
 .tag-color::-webkit-color-swatch-wrapper { padding: 0; }
@@ -846,6 +849,7 @@ input[type="radio"]:checked { border-color: var(--y); background: radial-gradien
 .tag-render legend { padding: 0 6px; color: var(--ink-dim); font: 800 12px var(--font-ui); letter-spacing: 0.09em; text-transform: uppercase; }
 @media (max-width: 420px) {
   .tag-row { grid-template-columns: 46px minmax(0, 1fr) auto auto; }
+  .tag-row .tag-pos { grid-column: 1 / -1; }
   .tag-n { display: none; }
 }
 
@@ -892,7 +896,6 @@ input[type="radio"]:checked { border-color: var(--y); background: radial-gradien
 .rm-state { font-size: 17px; color: var(--ink); }
 .rm-clock { margin-left: auto; font: 700 22px var(--font-osc); color: var(--ink); font-variant-numeric: tabular-nums; }
 .rm-tags { display: flex; flex-wrap: wrap; gap: 8px; }
-.rm-marker { width: 100%; min-height: 48px; }
 .rm-sent { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
 .rm-sent li { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 2px 10px; padding: 8px 10px; border-radius: 10px; background: var(--row); border: 1px solid #222; }
 .rm-sent .rm-kind { grid-row: span 2; align-self: center; font: 800 11px var(--font-ui); letter-spacing: 0.05em; text-transform: uppercase; color: var(--ink-dim); }

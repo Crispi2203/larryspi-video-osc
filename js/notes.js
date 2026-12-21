@@ -3,7 +3,7 @@
 // Una nota és una ordre més de la presa (font «notes», adreça /nota, el text com a argument i les etiquetes a
 // `tags`): surt a Revisió i, si es tria, al render i als subtítols, però mai al vídeo que s'està gravant.
 import { el, toast, uid, nowMs, fmtTime, contrastText, debounce, confirmDialog } from './util.js';
-import { store, tagName, defaultTags, positions, MAX_TAGS, NO_TAG, NOTES_SOURCE } from './store.js';
+import { store, tagName, defaultTags, positions, MAX_TAGS, NO_TAG, NOTES_SOURCE, POSITION_KEYS } from './store.js';
 import { t } from './i18n.js';
 
 export const NOTE_SOURCE = NOTES_SOURCE.id;
@@ -51,7 +51,21 @@ export function overlayHooks(tags, excludeTags) {
       const first = noteTags(ev, map)[0];
       return first ? first.color : NOTES_SOURCE.color;
     },
+    positionOf: (ev) => notePosition(ev, map, ex),
   };
+}
+
+/**
+ * Lloc de la nota a la imatge: el de la primera etiqueta de la llista que en té un de propi i surt al render;
+ * si cap no en té, null (la posició general de les notes).
+ */
+export function notePosition(ev, map, excludeTags = new Set()) {
+  if (!isNote(ev) || !ev.tags || !ev.tags.length) return null;
+  const has = new Set(ev.tags);
+  for (const g of map.values()) {
+    if (has.has(g.id) && POSITION_KEYS.includes(g.position) && !excludeTags.has(g.id)) return g.position;
+  }
+  return null;
 }
 
 export function tagChip(tag) {
@@ -271,6 +285,13 @@ function buildTagsDialog() {
       const x = String(v || '').trim();
       return g.def && x === t(`tag.${g.def}`) ? '' : x;
     };
+    // Lloc a la imatge propi d'aquesta etiqueta, o el general de les notes
+    const general = positions()[store.get('notes.position') || NOTES_SOURCE.position] || '';
+    const pos = el('select', { class: 'input input-sm tag-pos', 'aria-label': t('notes.tagPos', { n: i + 1 }), title: t('notes.tagPos', { n: i + 1 }) },
+      el('option', { value: '' }, t('notes.posDefault', { p: general })),
+      ...Object.entries(positions()).map(([k, v]) => el('option', { value: k }, v)));
+    pos.value = g.position || '';
+    pos.addEventListener('change', () => { g.position = pos.value; touch(); });
     const up = el('button', { class: 'icon-btn icon-btn-sm', type: 'button', disabled: i === 0, 'aria-label': t('notes.tagUp'), title: t('notes.tagUp') }, '↑');
     const del = el('button', { class: 'icon-btn icon-btn-sm tag-del', type: 'button', 'aria-label': t('notes.tagDelete'), title: t('notes.tagDelete') }, '×');
     color.addEventListener('input', () => { g.color = color.value; touchSoon(); });
@@ -286,7 +307,7 @@ function buildTagsDialog() {
       const k = arr.indexOf(g);
       if (k >= 0) { arr.splice(k, 1); touch(); render(); }
     });
-    return el('li', { class: 'tag-row' }, el('span', { class: 'tag-n' }, i < 9 ? String(i + 1) : ''), color, name, up, del);
+    return el('li', { class: 'tag-row' }, el('span', { class: 'tag-n' }, i < 9 ? String(i + 1) : ''), color, name, up, del, pos);
   }
 
   function render() {
@@ -321,7 +342,7 @@ function buildTagsDialog() {
     const last = rows.lastElementChild && rows.lastElementChild.querySelector('.tag-name');
     if (last) { last.focus(); last.select(); }
   });
-  posSel.addEventListener('change', () => store.set('notes.position', posSel.value));
+  posSel.addEventListener('change', () => { store.set('notes.position', posSel.value); render(); });
   durInput.addEventListener('input', () => { durOut.textContent = ` ${durInput.value} s`; store.set('notes.duration', Number(durInput.value)); });
   resetBtn.addEventListener('click', async () => {
     const ok = await confirmDialog(t('notes.resetConfirm'), { ok: t('notes.resetTags') });

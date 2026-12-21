@@ -75,6 +75,40 @@ class VirtualList {
   }
 }
 
+/** 3723.4 → «01:02:03» */
+function hms(sec) {
+  const s = Math.max(0, Math.floor(sec));
+  return [Math.floor(s / 3600), Math.floor((s % 3600) / 60), s % 60].map((n) => String(n).padStart(2, '0')).join(':');
+}
+
+/**
+ * Temps escrit al rellotge → segons. «1:02:03», «2:03», «45», «1:02:03:12» (amb fotogrames)
+ * o només xifres, llegides des de la dreta: «13045» = 1:30:45, «130» = 1:30.
+ */
+export function parseClock(text, fps = 30) {
+  const s = String(text || '').trim().replace(/[.,]/g, ':').replace(/\s+/g, ':').replace(/:+/g, ':').replace(/^:|:$/g, '');
+  if (!s) return NaN;
+  if (/^\d+$/.test(s)) {
+    if (s.length > 6) return NaN;
+    const d = s.padStart(6, '0');
+    const h = Number(d.slice(0, 2));
+    const m = Number(d.slice(2, 4));
+    const sec = Number(d.slice(4, 6));
+    if (m > 59 || sec > 59) return NaN;
+    return h * 3600 + m * 60 + sec;
+  }
+  const parts = s.split(':');
+  if (parts.length > 4 || parts.some((x) => !/^\d+$/.test(x))) return NaN;
+  const n = parts.map(Number);
+  if (n.length === 4) {
+    const [h, m, sec, f] = n;
+    if (m > 59 || sec > 59 || f >= Math.max(1, Math.round(fps))) return NaN;
+    return h * 3600 + m * 60 + sec + f / fps;
+  }
+  if (n.slice(1).some((x) => x > 59)) return NaN;
+  return n.reduce((acc, x) => acc * 60 + x, 0);
+}
+
 export class Review extends EventTarget {
   constructor() {
     super();
@@ -404,6 +438,36 @@ export class Review extends EventTarget {
     const tc = tcAt(this.tcTrack, t);
     if (!tc) return null;
     return { text: fmtFrames(tc.frames, tc.rate), tag: X.extTcTag(this.take, t), frames: tc.frames, rate: tc.rate, state: 'run' };
+  }
+
+  /* ---- Rellotge editable: toca'l i escriu hh:mm:ss (o només xifres: 13045 = 1:30:45) ---- */
+  openTimeEdit() {
+    if (!this.take) return;
+    const btn = $('#reviewTc');
+    const inp = $('#reviewTcInput');
+    this.video.pause();
+    inp.value = hms(this.video.currentTime || 0);
+    btn.hidden = true;
+    inp.hidden = false;
+    inp.focus();
+    inp.select();
+  }
+
+  closeTimeEdit() {
+    $('#reviewTcInput').hidden = true;
+    $('#reviewTc').hidden = false;
+  }
+
+  commitTimeEdit() {
+    const inp = $('#reviewTcInput');
+    const sec = parseClock(inp.value, this.fps);
+    if (!Number.isFinite(sec)) { toast(tr('rev.timeBad'), 'error', 4500); inp.focus(); inp.select(); return; }
+    const dur = this.duration || 0;
+    if (dur && sec > dur + 0.01) toast(tr('rev.timeOut', { d: hms(dur) }), 'warn');
+    this.video.pause();
+    this.video.currentTime = clamp(sec, 0, dur || sec);
+    this.closeTimeEdit();
+    $('#reviewTc').focus();
   }
 
   /** «Vés al timecode»: salta a la propera vegada que el vídeo passa per aquell timecode */
@@ -782,7 +846,7 @@ export class Review extends EventTarget {
     const name = X.baseName(t);
     const exclude = new Set(store.get('render.exclude') || []);
     const exTags = new Set(store.get('render.excludeTags') || []);
-    const { hide, textOf } = this.noteHooks();
+    const { hide, textOf, positionOf } = this.noteHooks();
     const ov = store.get('overlay');
     const orders = tr('file.orders');
     const notes = tr('file.notes');
@@ -791,7 +855,7 @@ export class Review extends EventTarget {
       csv: () => [X.toCSV(t, this.sources, this.tags), 'text/csv', 'csv', orders],
       srt: () => [X.toSRT(t, this.sources, exclude, { hide, textOf }), 'application/x-subrip', 'srt', orders],
       vtt: () => [X.toVTT(t, this.sources, exclude, { hide, textOf }), 'text/vtt', 'vtt', orders],
-      ass: () => [X.toASS(t, this.sources, { exclude, width: this.overlay.width, height: this.overlay.height, overlay: ov, timecode: ov.timecode, fps: this.fps, hide, textOf }), 'text/plain', 'ass', orders],
+      ass: () => [X.toASS(t, this.sources, { exclude, width: this.overlay.width, height: this.overlay.height, overlay: ov, timecode: ov.timecode, fps: this.fps, hide, textOf, positionOf }), 'text/plain', 'ass', orders],
       'notes-txt': () => [X.toNotesTXT(t, this.tags), 'text/plain', 'txt', notes],
       'notes-csv': () => [X.toNotesCSV(t, this.tags, exTags), 'text/csv', 'csv', notes],
     };
@@ -940,6 +1004,14 @@ export class Review extends EventTarget {
       b.setAttribute('aria-pressed', String(this.editTags.has(id)));
     });
     $('#tcTools').addEventListener('submit', (e) => { e.preventDefault(); this.gotoTc($('#gotoTc').value); });
+    $('#reviewTc').addEventListener('click', () => this.openTimeEdit());
+    const timeInput = $('#reviewTcInput');
+    timeInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); this.commitTimeEdit(); }
+      else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); this.closeTimeEdit(); $('#reviewTc').focus(); }
+    });
+    // Si es toca a fora sense confirmar, el rellotge torna com estava
+    timeInput.addEventListener('blur', () => setTimeout(() => { if (document.activeElement !== timeInput) this.closeTimeEdit(); }, 150));
     $('#btnShift').addEventListener('click', () => {
       const sel = $('#shiftSource');
       sel.replaceChildren(el('option', { value: 'all' }, tr('shift.allSources')), ...this.sources.map((s) => el('option', { value: s.id }, s.name)));

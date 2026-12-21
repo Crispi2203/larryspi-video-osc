@@ -20,14 +20,13 @@ function deviceName() {
 export class RemoteSession {
   /**
    * osc: OscClient (pont o APK); recorder: TakeRecorder; notes: NoteTaker;
-   * addOrder(item) i addMarker(clientMs, by): desen i dibuixen una ordre o una marca; tornen l'esdeveniment
+   * addOrder(item): desa i dibuixa una ordre; torna l'esdeveniment
    */
-  constructor({ osc, recorder, notes, addOrder, addMarker }) {
+  constructor({ osc, recorder, notes, addOrder }) {
     this.osc = osc;
     this.recorder = recorder;
     this.notes = notes;
     this.addOrder = addOrder;
-    this.addMarker = addMarker;
     this.peers = [];
     this.urls = [];
     this.error = null;
@@ -119,7 +118,7 @@ export class RemoteSession {
     }
   }
 
-  /** Nota, ordre o marca d'un mòbil: es desa a l'instant en què es va començar a escriure */
+  /** Nota o ordre d'un mòbil: es desa a l'instant en què es va començar a escriure */
   receive(m) {
     const ack = (ok, extra = {}) => this.osc.send({ type: 'remote-ack', to: m.from, uid: m.uid, ok, ...extra });
     if (!this.on) { ack(false, { reason: 'off' }); return; }
@@ -140,8 +139,10 @@ export class RemoteSession {
     } else if (m.kind === 'order') {
       if (!text) { ack(false, { reason: 'empty' }); return; }
       ev = this.addOrder({ sourceId: REMOTE_SOURCE.id, address: '/remoto', args: [{ t: 's', v: text }], from: 'remoto', port: null, clientMs, by });
-    } else if (m.kind === 'marker') {
-      ev = this.addMarker(clientMs, by);
+    } else {
+      // Les marques manuals ja no hi són (1.11): ara es fan servir les notes
+      ack(false, { reason: 'empty' });
+      return;
     }
     if (!ev) { ack(false, { reason: 'paused' }); return; }
     ack(true, { t: ev.t });

@@ -1,5 +1,5 @@
 // Comandament remot (1.10): pàgina per a un altre mòbil o tauleta de la xarxa. Es connecta al pont o a l'APK
-// (el mateix servidor que serveix aquesta pàgina), s'uneix a la sessió amb el codi i hi envia notes, ordres i marques.
+// (el mateix servidor que serveix aquesta pàgina), s'uneix a la sessió amb el codi i hi envia notes i ordres.
 // Cada cosa es desa a l'instant en què s'ha començat a escriure: s'envia quant de temps fa ('ago').
 import { t, getLang, setLang, applyI18n } from './i18n.js';
 import { APP_VERSION } from './version.js';
@@ -151,7 +151,7 @@ function beginNote() {
 
 function sendItem(kind, payload, start) {
   const id = uid();
-  const label = kind === 'marker' ? t('rmp.kind.marker') : payload.text || [...(payload.tagNames || [])].join(' · ') || t(`rmp.kind.${kind}`);
+  const label = payload.text || [...(payload.tagNames || [])].join(' · ') || t(`rmp.kind.${kind}`);
   const li = el('li', { class: 'is-pending' },
     el('span', { class: 'rm-kind' }, t(`rmp.kind.${kind}`)),
     el('span', { class: 'rm-what' }, label),
@@ -243,7 +243,7 @@ function render() {
   $('#rmSession').hidden = !showSession;
   if (showSession) $('#rmJoin').hidden = true;
   const on = recording();
-  for (const id of ['#rmNoteText', '#rmNoteSave', '#rmOrderText', '#rmOrderSend', '#rmMarker']) $(id).disabled = !on;
+  for (const id of ['#rmNoteText', '#rmNoteSave', '#rmOrderText', '#rmOrderSend']) $(id).disabled = !on;
   let state;
   if (!st.joined) state = t('rmp.lost');
   else if (!s) state = t('rmp.noSession');
@@ -328,7 +328,6 @@ function init() {
   });
   order.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); sendOrder(); } });
   $('#rmOrderSend').addEventListener('click', sendOrder);
-  $('#rmMarker').addEventListener('click', () => { if (recording()) sendItem('marker', {}, performance.now()); });
 
   setInterval(tick, 500);
   if (!st.name || !st.code) showJoin();

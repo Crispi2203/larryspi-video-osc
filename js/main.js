@@ -35,7 +35,6 @@ let currentTab = 'grabar';
 let cameraOn = false;
 let wakeLock = null;
 let rendering = null; // AbortController del render en curso
-let markerN = 0;
 let peak = { db: -Infinity, at: 0 };
 const counts = new Map();
 const bindings = [];
@@ -391,17 +390,6 @@ function noteRx() {
   rxTimer = setTimeout(updateLinkUi, 2600);
 }
 
-function addMarker(clientMs = nowMs(), by = '') {
-  if (!recorder.active) return null;
-  markerN++;
-  const item = { sourceId: MANUAL_SOURCE.id, address: '/marca', args: [{ t: 's', v: t('rec.markerArg', { n: markerN }) }], from: 'manual', port: null, clientMs, manual: true, by };
-  // En directe surt ara, encara que es desi a l'instant del primer toc al mando remoto
-  liveModel.add(item, nowMs() / 1000);
-  const ev = recorder.addEvent(item);
-  addFeed(item, MANUAL_SOURCE, ev);
-  return ev;
-}
-
 /** Ordre del mando remoto: es desa com una ordre OSC de la font «Remot» i surt a la imatge */
 function addRemoteOrder(item) {
   if (!recorder.active) return null;
@@ -674,7 +662,6 @@ async function startRecording() {
   }
   review.activeTakeId = recorder.take.id;
   counts.clear();
-  markerN = 0;
   notesUi.onStart();
   renderLeds();
   requestWakeLock();
@@ -701,17 +688,28 @@ async function stopRecording() {
   saver.auto('take', { blob: res.clean, name: `${X.baseName(res.take)}.${extForMime(res.clean.type || res.take.mimeType)}`, kind: 'take' });
 }
 
+// Quan ha començat (o tornat) a gravar: un doble toc al botó no atura la gravació de seguida
+let recSince = 0;
+const REC_STOP_GUARD_MS = 1000;
+
+function onRecButton() {
+  if (recorder.state !== 'recording') { startRecording(); return; }
+  if (performance.now() - recSince < REC_STOP_GUARD_MS) return;
+  stopRecording();
+}
+
 function updateRecUi() {
   const st = recorder.state;
   const rec = $('#btnRec');
+  if (st === 'recording' && rec.dataset.state !== 'recording') recSince = performance.now();
   rec.dataset.state = st;
-  $('.t-rec-label', rec).textContent = t(st === 'recording' ? 'rec.btn.recording' : st === 'paused' ? 'rec.btn.resume' : st === 'stopping' ? 'rec.btn.saving' : 'rec.btn.rec');
-  rec.setAttribute('aria-label', t(st === 'paused' ? 'rec.aria.resume' : 'rec.btn.rec'));
+  // Mentre grava, el botó és un quadrat vermell: torna a tocar-lo per aturar
+  $('.t-rec-label', rec).textContent = t(st === 'recording' ? 'rec.btn.stop' : st === 'paused' ? 'rec.btn.resume' : st === 'stopping' ? 'rec.btn.saving' : 'rec.btn.rec');
+  rec.setAttribute('aria-label', t(st === 'recording' ? 'rec.aria.stop' : st === 'paused' ? 'rec.aria.resume' : 'rec.btn.rec'));
   rec.disabled = st === 'stopping';
   $('#btnPause').disabled = !(st === 'recording' || st === 'paused');
   $('#btnPauseLabel').textContent = t(st === 'paused' ? 'rec.btn.resume' : 'rec.btn.pause');
   $('#btnStop').disabled = !(st === 'recording' || st === 'paused');
-  $('#btnMarker').disabled = !(st === 'recording' || st === 'paused');
   if (notesUi) notesUi.updateState();
   $('#tc').dataset.state = st;
   const hud = $('#hudRec');
@@ -1144,10 +1142,9 @@ function wire() {
 
   // Grabar
   $('#btnCameraOn').addEventListener('click', () => startCamera().then(updateRecUi));
-  $('#btnRec').addEventListener('click', startRecording);
+  $('#btnRec').addEventListener('click', onRecButton);
   $('#btnPause').addEventListener('click', () => (recorder.state === 'paused' ? recorder.resume() : recorder.pause()));
   $('#btnStop').addEventListener('click', stopRecording);
-  $('#btnMarker').addEventListener('click', () => addMarker());
   $('#btnFlip').addEventListener('click', () => {
     if (recorder.active) { toast(t('toast.flipRec'), 'warn'); return; }
     store.set('camera.mode', store.get('camera.mode') === 'user' ? 'environment' : 'user');
@@ -1275,10 +1272,10 @@ function wire() {
     const take = selectedRenderTake();
     if (!take) return;
     const ov = store.get('overlay');
-    const { hide, textOf } = overlayHooks(effectiveTags(take, store.get('notes.tags')), new Set(store.get('render.excludeTags') || []));
+    const { hide, textOf, positionOf } = overlayHooks(effectiveTags(take, store.get('notes.tags')), new Set(store.get('render.excludeTags') || []));
     const text = X.toASS(take, effectiveSources(take, store.get('sources')), {
       exclude: new Set(store.get('render.exclude') || []), width: take.width, height: take.height, overlay: ov, timecode: ov.timecode, fps: Number(take.fps) || 30,
-      hide, textOf,
+      hide, textOf, positionOf,
     });
     saver.open({ blob: new Blob([text], { type: 'text/plain;charset=utf-8' }), name: `${X.baseName(take)}_${t('file.marks')}.ass`, kind: 'export' });
   });
@@ -1343,7 +1340,6 @@ function wire() {
       if (k === 'r') { startRecording(); e.preventDefault(); }
       else if (k === 'p' || e.key === ' ') { if (recorder.state === 'paused') recorder.resume(); else if (recorder.state === 'recording') recorder.pause(); e.preventDefault(); }
       else if (e.key === 'S') { stopRecording(); e.preventDefault(); }
-      else if (k === 'm') { addMarker(); e.preventDefault(); }
       else if (k === 'n') { notesUi.focusText(); e.preventDefault(); }
       else if (/^[1-9]$/.test(e.key)) { notesUi.toggleIndex(Number(e.key) - 1); e.preventDefault(); }
     } else if (currentTab === 'revision' && review.onKey(e)) e.preventDefault();
@@ -1468,7 +1464,7 @@ async function init() {
   review = new Review();
   review.addEventListener('save', (e) => saver.open({ kind: 'take', ...e.detail }));
   notesUi = new NoteTaker({ recorder, timecode });
-  remote = new RemoteSession({ osc, recorder, notes: notesUi, addOrder: addRemoteOrder, addMarker });
+  remote = new RemoteSession({ osc, recorder, notes: notesUi, addOrder: addRemoteOrder });
   review.addEventListener('takes', () => { if (currentTab === 'render') refreshRenderTab(); });
   wire();
   await osc.detectBridgeOrigin();
