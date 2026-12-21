@@ -296,7 +296,7 @@ function extTcBlock(ctx, tc, position, unit) {
  * Dibuja todas las marcas.
  * o = { time, model, sources, overlay, fps, exclude:Set, clockMs(time)→ms|null, title, timecode, clock, showTitle, timeLabel(at),
  *       extTc: { text, tag, state } | null,
- *       hide(ev)→bool, textOf(ev, src)→text|null, colorOf(ev, src)→color|null }   (les tres últimes, per a les notes)
+ *       hide(ev)→bool, textOf(ev, src)→text|null, colorOf(ev, src)→color|null, positionOf(ev)→posició|null }   (les quatre últimes, per a les notes)
  */
 export function drawOverlay(ctx, W, H, o) {
   const ov = o.overlay || {};
@@ -311,13 +311,20 @@ export function drawOverlay(ctx, W, H, o) {
     const end = upperBound(list, o.time);
     const dur = Math.max(0.3, Number(src.duration) || 4);
     const maxLines = clamp(Number(src.maxLines) || 3, 1, 12);
-    const visible = [];
-    for (let i = end - 1; i >= 0 && visible.length < maxLines; i--) {
+    // Les notes poden anar a llocs diferents segons l'etiqueta: un bloc per lloc
+    const byPos = new Map();
+    for (let i = end - 1; i >= 0; i--) {
       if (o.time - list[i].at > dur) break;
       if (o.hide && o.hide(list[i].ev)) continue;
-      visible.unshift(list[i]);
+      const pos = (o.positionOf && o.positionOf(list[i].ev)) || src.position;
+      const items = byPos.get(pos) || [];
+      if (items.length >= maxLines) continue;
+      items.unshift(list[i]);
+      byPos.set(pos, items);
     }
-    if (visible.length) blocks.push(sourceBlock(ctx, src, visible, o, unit, W, H, margin));
+    for (const [pos, items] of byPos) {
+      blocks.push(sourceBlock(ctx, pos === src.position ? src : { ...src, position: pos }, items, o, unit, W, H, margin));
+    }
   }
 
   if (o.extTc && o.extTc.text) blocks.push(extTcBlock(ctx, o.extTc, ov.extTcPosition || 'bottom-center', unit));
