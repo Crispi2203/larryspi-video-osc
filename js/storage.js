@@ -120,8 +120,29 @@ export const storage = {
     });
   },
 
+  /** Miniatures de la presa (Revisió): Map(mil·lisegon del vídeo → JPEG) */
+  async getThumbs(takeId) {
+    const out = new Map();
+    const db = await open();
+    if (!db) {
+      (mem.chunks.get(`${takeId}|thumb`) || []).forEach((blob, ms) => { if (blob) out.set(ms, blob); });
+      return out;
+    }
+    return new Promise((resolve, reject) => {
+      const t = db.transaction(['chunks'], 'readonly');
+      const range = IDBKeyRange.bound([takeId, 'thumb', 0], [takeId, 'thumb', Number.MAX_SAFE_INTEGER]);
+      const r = t.objectStore('chunks').getAll(range);
+      r.onsuccess = () => { for (const c of r.result || []) out.set(c.seq, c.blob); resolve(out); };
+      r.onerror = () => reject(r.error);
+    });
+  },
+
+  async putThumb(takeId, ms, blob) {
+    await this.addChunk(takeId, 'thumb', ms, blob);
+  },
+
   async deleteTake(take) {
-    for (const kind of ['clean', 'live', 'render']) await this.deleteChunks(take.id, kind);
+    for (const kind of ['clean', 'live', 'render', 'thumb']) await this.deleteChunks(take.id, kind);
     const db = await open();
     if (!db) { mem.takes.delete(take.id); return; }
     await tx(db, ['takes'], 'readwrite', (t) => t.objectStore('takes').delete(take.id));

@@ -1,6 +1,7 @@
-// Exportación del registro OSC: JSON (proyecto), CSV, SRT, WebVTT y ASS (marcas con color para FFmpeg),
+// Exportación del registro OSC: JSON (proyecto), CSV, Excel con imágenes, SRT, WebVTT y ASS (marcas con color para FFmpeg),
 // y el informe de notas de dirección (por orden y por departamento)
 import { fmtTC, fmtTime, formatArgs, eventText, safeFileName, fmtDate } from './util.js';
+import { buildXlsx } from './xlsx.js';
 import { t } from './i18n.js';
 import { tcAt, fmtFrames, rateLabel } from './tcmath.js';
 import { tagName, NO_TAG } from './store.js';
@@ -76,6 +77,53 @@ export function toCSV(take, sources, tags = take.tags || []) {
     ]);
   });
   return '﻿' + rows.map((r) => r.map(q).join(';')).join('\r\n');
+}
+
+/** Hora local llegible per a l'Excel: «2026-12-22 13:47:05.123» */
+function localStamp(ms) {
+  if (!ms) return '';
+  const d = new Date(ms);
+  const p = (n, w = 2) => String(n).padStart(w, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}.${p(d.getMilliseconds(), 3)}`;
+}
+
+/** Columnes d'un full: títols de la capçalera traduïda + amplada i tipus de cada una */
+function sheetColumns(header, spec) {
+  return t(header).split(';').map((title, i) => ({ title, width: spec[i][0], kind: spec[i][1] }));
+}
+
+/** images: Map(id de l'ordre → { bytes, w, h }): la miniatura del fotograma de cada fila */
+function rowImages(list, images) {
+  const out = new Map();
+  list.forEach((e, i) => { const im = images && images.get(e.id); if (im) out.set(i, { ...im, descr: fmtTime(e.t, 3) }); });
+  return out;
+}
+
+/** Taula completa en Excel (.xlsx), amb la miniatura del fotograma de cada ordre a la columna «Imatge» */
+export function toXLSX(take, sources, tags = take.tags || [], images = new Map()) {
+  const map = sourceMap(sources);
+  const tmap = tagMap(tags);
+  const list = take.events.slice().sort((a, b) => a.t - b.t);
+  const rows = list.map((e, i) => [
+    i + 1, e.t, fmtTC(e.t, take.fps || 30), extTcText(take, e.t), '', (map.get(e.sourceId) || {}).name || t('rev.unassigned'),
+    e.address, formatArgs(e.args), e.from || '', e.port || '', localStamp(e.wall), e.edited ? t('csv.yes') : '', e.note || '',
+    isNote(e) ? noteTags(e, tmap).map(tagName).join(', ') : '',
+  ]);
+  const spec = [[6, 'int'], [11, 'sec'], [14, 'text'], [14, 'text'], [25, 'image'], [16, 'text'], [22, 'text'], [30, 'text'],
+    [16, 'text'], [8, 'int'], [23, 'text'], [9, 'text'], [26, 'text'], [20, 'text']];
+  return buildXlsx({ sheet: t('xlsx.sheet'), title: take.name, columns: sheetColumns('xlsx.header', spec), rows, images: rowImages(list, images) });
+}
+
+/** Notes en Excel (.xlsx): una fila per nota amb la miniatura del seu fotograma */
+export function toNotesXLSX(take, tags = take.tags || [], excludeTags = new Set(), images = new Map()) {
+  const tmap = tagMap(tags);
+  const list = notesOf(take);
+  const rows = list.map((e, i) => [
+    i + 1, e.t, fmtTC(e.t, take.fps || 30), extTcText(take, e.t), '',
+    noteTags(e, tmap).map(tagName).join(', '), noteText(e), noteShown(e, excludeTags) ? t('csv.yes') : t('csv.no'), e.by || '',
+  ]);
+  const spec = [[6, 'int'], [11, 'sec'], [14, 'text'], [14, 'text'], [25, 'image'], [20, 'text'], [48, 'text'], [11, 'text'], [16, 'text']];
+  return buildXlsx({ sheet: t('xlsx.notesSheet'), title: take.name, columns: sheetColumns('notesxlsx.header', spec), rows, images: rowImages(list, images) });
 }
 
 function cueEnd(list, i, dur, placeOf = null) {
@@ -210,7 +258,7 @@ ${lines.join('\n')}
 }
 
 /* ---- Notes de direcció ---- */
-function notesOf(take) {
+export function notesOf(take) {
   return (take.events || []).filter(isNote).slice().sort((a, b) => a.t - b.t);
 }
 
