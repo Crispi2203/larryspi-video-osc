@@ -9,6 +9,8 @@
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+    <!-- Instal·lar les actualitzacions de la mateixa app (Android ho demana a l'usuari la primera vegada) -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <uses-feature android:name="android.hardware.camera" android:required="false" />
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
@@ -35,7 +37,8 @@
             </intent-filter>
         </activity>
 
-        <!-- Vídeos que es passen a una altra app amb «Comparteix» (només lectura, des de la memòria cau) -->
+        <!-- Vídeos que es passen a una altra app amb «Comparteix» i l'APK d'una actualització per a l'instal·lador
+             (només lectura, des de la memòria cau) -->
         <provider
             android:name=".SharedFilesProvider"
             android:authorities="${applicationId}.files"

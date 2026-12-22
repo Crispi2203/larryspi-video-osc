@@ -389,6 +389,16 @@
     </div>
   </fieldset>
 
+  <fieldset class="group native-only" id="updateGroup">
+    <legend data-i18n="upd.title">Actualitzacions de l'app</legend>
+    <label class="check"><input type="checkbox" data-bind="update.auto"><span data-i18n="upd.auto"></span></label>
+    <p class="help" id="updateStatus" aria-live="polite"></p>
+    <div class="row">
+      <button class="btn" id="btnUpdateCheck" type="button" data-i18n="upd.check">Comprova-ho ara</button>
+      <button class="btn btn-primary" id="btnUpdateNow" type="button" hidden data-i18n="upd.install">Actualitza</button>
+    </div>
+  </fieldset>
+
   <fieldset class="group web-only" id="offlineGroup">
     <legend data-i18n="off.title">Fes-la servir sense internet</legend>
     <div class="status-box" id="offlineStatus" data-state="connecting"></div>

@@ -13,13 +13,16 @@ import android.webkit.MimeTypeMap;
 import java.io.File;
 import java.io.FileNotFoundException;
 import java.io.IOException;
+import java.util.List;
 import java.util.Locale;
 
 /**
  * Dona a l'app que l'usuari tria a «Comparteix» (Drive, Dropbox, WhatsApp…) accés de només lectura
- * al vídeo que s'acaba de preparar a la memòria cau. Només serveix fitxers de cache/shared.
+ * al vídeo que s'acaba de preparar a la memòria cau, i a l'instal·lador d'Android l'APK d'una actualització.
+ * Només serveix fitxers de cache/shared i de cache/updates.
  */
 public final class SharedFilesProvider extends ContentProvider {
+    private static final String UPDATE = "update";
 
     static String authority(Context c) {
         return c.getPackageName() + ".files";
@@ -29,6 +32,10 @@ public final class SharedFilesProvider extends ContentProvider {
         return new Uri.Builder().scheme("content").authority(authority(c)).appendPath(f.getName()).build();
     }
 
+    static Uri updateUri(Context c, File f) {
+        return new Uri.Builder().scheme("content").authority(authority(c)).appendPath(UPDATE).appendPath(f.getName()).build();
+    }
+
     @Override
     public boolean onCreate() {
         return true;
@@ -36,10 +43,21 @@ public final class SharedFilesProvider extends ContentProvider {
 
     private File fileFor(Uri uri) throws FileNotFoundException {
         Context c = getContext();
-        String name = uri.getLastPathSegment();
+        List<String> seg = uri.getPathSegments();
+        String sub;
+        String name;
+        if (seg.size() == 1) {
+            sub = FileSaver.SHARED_DIR;
+            name = seg.get(0);
+        } else if (seg.size() == 2 && UPDATE.equals(seg.get(0))) {
+            sub = Updater.DIR;
+            name = seg.get(1);
+        } else {
+            throw new FileNotFoundException();
+        }
         if (c == null || name == null) throw new FileNotFoundException();
         try {
-            File dir = new File(c.getCacheDir(), FileSaver.SHARED_DIR).getCanonicalFile();
+            File dir = new File(c.getCacheDir(), sub).getCanonicalFile();
             File f = new File(dir, name).getCanonicalFile();
             if (!dir.equals(f.getParentFile()) || !f.isFile()) throw new FileNotFoundException(name);
             return f;
@@ -60,6 +78,7 @@ public final class SharedFilesProvider extends ContentProvider {
         if (name == null) return null;
         int dot = name.lastIndexOf('.');
         String ext = dot >= 0 ? name.substring(dot + 1).toLowerCase(Locale.ROOT) : "";
+        if ("apk".equals(ext)) return Updater.APK_MIME;
         String mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext);
         return mime == null ? "application/octet-stream" : mime;
     }

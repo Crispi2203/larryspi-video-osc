@@ -56,10 +56,22 @@ jobs:
           name: LarrysPiVideoOSC-apk
           path: LarrysPiVideoOSC.apk
 
+      # Només es publica des de main: una prova en una altra branca no ha d'arribar als mòbils com a actualització
       - name: Publicar a Releases
+        if: github.ref_name == 'main' || github.ref_name == 'master'
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
+          VERSION_CODE: ${{ github.run_number }}
         run: |
           gh release view apk >/dev/null 2>&1 || gh release create apk --title "App Android (APK)" --notes "Instal·la LarrysPiVideoOSC.apk al mòbil Android. Rep l'OSC directament, sense pont. / Instala LarrysPiVideoOSC.apk en el móvil Android. Recibe el OSC directamente, sin puente."
+          # Primer l'APK i després l'avís de versió: l'app només avisa d'una versió que ja es pot baixar
           gh release upload apk LarrysPiVideoOSC.apk --clobber
+          VERSION=$(sed -n "s/.*APP_VERSION = '\([^']*\)'.*/\1/p" js/version.js)
+          SHA=$(sha256sum LarrysPiVideoOSC.apk | cut -d' ' -f1)
+          SIZE=$(stat -c%s LarrysPiVideoOSC.apk)
+          printf '{"version":"%s","versionCode":%s,"date":"%s","size":%s,"sha256":"%s","apk":"https://github.com/%s/releases/download/apk/LarrysPiVideoOSC.apk"}\n' \
+            "$VERSION" "$VERSION_CODE" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$SIZE" "$SHA" "${{ github.repository }}" > apk-version.json
+          cat apk-version.json
+          gh release upload apk apk-version.json --clobber
+          gh release edit apk --title "App Android (APK) $VERSION"

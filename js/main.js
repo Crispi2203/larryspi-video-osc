@@ -21,6 +21,7 @@ import { fmtFrames, rateLabel } from './tcmath.js';
 import { filterVerdict, ma3Text, KINDS, INCLUDE_EXAMPLES, filterActive, shadowedBy, setSeqBases } from './filters.js';
 import { RemoteSession } from './session.js';
 import { APP_VERSION } from './version.js';
+import { AppUpdater } from './update.js';
 
 const osc = new OscClient();
 const saver = new Saver(osc);
@@ -31,6 +32,7 @@ const liveModel = new OverlayModel();
 let review = null;
 let notesUi = null; // notes de direcció de la pestanya Gravar
 let remote = null; // mando remoto (1.10)
+let updater = null; // avís de versió nova de l'APK (1.12.1)
 let currentTab = 'grabar';
 let cameraOn = false;
 let wakeLock = null;
@@ -1111,6 +1113,7 @@ function relocalize() {
   showRenderStatus();
   if (review) review.relocalize();
   if (remote) remote.render();
+  if (updater) updater.relocalize();
   if (game) game.relocalize();
   saver.relocalize();
   if (notesUi) notesUi.render();
@@ -1465,6 +1468,7 @@ async function init() {
   review.addEventListener('save', (e) => saver.open({ kind: 'take', ...e.detail }));
   notesUi = new NoteTaker({ recorder, timecode });
   remote = new RemoteSession({ osc, recorder, notes: notesUi, addOrder: addRemoteOrder });
+  updater = new AppUpdater({ recorder });
   review.addEventListener('takes', () => { if (currentTab === 'render') refreshRenderTab(); });
   wire();
   await osc.detectBridgeOrigin();
@@ -1488,10 +1492,11 @@ async function init() {
   timecode.apply();
   renderTcTab();
   maybeStartCamera();
+  updater.start();
   review.refresh();
   requestAnimationFrame(liveLoop);
   // Para pruebas y depuración desde la consola
-  window.larryspi = { store, osc, media, recorder, review, storage, timecode, saver, notes: notesUi, liveModel, remote };
+  window.larryspi = { store, osc, media, recorder, review, storage, timecode, saver, notes: notesUi, liveModel, remote, updater };
 }
 
 init().catch((err) => {
