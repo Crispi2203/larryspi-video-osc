@@ -22,7 +22,7 @@ const { attachWebSocket } = require('./lib/ws');
 const { decodePacket, encodeMessage } = require('./lib/osc');
 const { ensureCertificates } = require('./lib/cert');
 
-const VERSION = '1.12.1';
+const VERSION = '1.12.2';
 
 /* ------------------------------ Ejecutable (Node SEA) ------------------------------ */
 // Dentro del ejecutable, Node, el puente y la app web viajan en un solo archivo (assets «app/…»).

@@ -65,6 +65,7 @@
     <button role="tab" id="t-calidad" data-tab="calidad" aria-controls="tab-calidad" aria-selected="false" data-i18n="tab.calidad">Qualitat</button>
     <button role="tab" id="t-render" data-tab="render" aria-controls="tab-render" aria-selected="false" data-i18n="tab.render">Render</button>
     <button role="tab" id="t-desar" data-tab="desar" aria-controls="tab-desar" aria-selected="false" data-i18n="tab.desar">Desar</button>
+    <button role="tab" id="t-drivers" data-tab="drivers" aria-controls="tab-drivers" aria-selected="false" data-i18n="tab.drivers">Drivers</button>
   </nav>
 </div>
 </div>
@@ -660,6 +661,22 @@
   <fieldset class="group">
     <legend data-i18n="save.transfers">Enviaments</legend>
     <div class="transfers" id="saveTransfers"></div>
+  </fieldset>
+</section>
+
+<!-- ============================== DRIVERS ============================== -->
+<section id="tab-drivers" class="panel settings" role="tabpanel" aria-labelledby="t-drivers" hidden>
+  <h1 data-i18n="drv.h1">Drivers</h1>
+  <p class="lead" data-i18n="drv.lead"></p>
+  <fieldset class="group">
+    <legend data-i18n="drv.bridges">Pont OSC per a l'ordinador</legend>
+    <div class="status-box" id="driversStatus" aria-live="polite"></div>
+    <div class="dest-list" id="driversList"></div>
+    <p class="help"><a id="driversAll" rel="noopener" data-i18n="drv.all">Totes les baixades i versions, a GitHub</a></p>
+  </fieldset>
+  <fieldset class="group">
+    <legend data-i18n="drv.android">App d'Android</legend>
+    <div class="dest-list" id="driversAndroid"></div>
   </fieldset>
 </section>
 

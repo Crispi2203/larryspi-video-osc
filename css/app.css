@@ -739,6 +739,13 @@ input[type="radio"]:checked { border-color: var(--y); background: radial-gradien
   .dest-actions { grid-column: 1 / -1; justify-content: flex-start; }
 }
 .savedlg { width: min(520px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); }
+/* Pestanya Drivers */
+.drv-row.is-pick { border-color: var(--y); box-shadow: inset 3px 0 0 var(--y); }
+.drv-pick { display: inline-block; margin-left: 8px; padding: 2px 8px; border-radius: 999px; background: var(--y); color: #000; font: 800 11px/1.4 var(--font-ui); letter-spacing: 0.06em; text-transform: uppercase; vertical-align: 2px; }
+.drv-tip { color: var(--ink-dim); }
+.drv-row .btn svg { width: 18px; height: 18px; margin-right: 6px; vertical-align: -3px; }
+.drv-row .dest-icon svg { fill: none; }
+.drv-row .btn span { display: inline-flex; }
 .save-file { color: var(--ink-dim); overflow-wrap: anywhere; }
 .dest-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; margin: 0 0 14px; }
 .dest-btn {

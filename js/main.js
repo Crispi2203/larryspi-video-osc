@@ -22,6 +22,7 @@ import { filterVerdict, ma3Text, KINDS, INCLUDE_EXAMPLES, filterActive, shadowed
 import { RemoteSession } from './session.js';
 import { APP_VERSION } from './version.js';
 import { AppUpdater } from './update.js';
+import { Drivers } from './drivers.js';
 
 const osc = new OscClient();
 const saver = new Saver(osc);
@@ -33,6 +34,7 @@ let review = null;
 let notesUi = null; // notes de direcció de la pestanya Gravar
 let remote = null; // mando remoto (1.10)
 let updater = null; // avís de versió nova de l'APK (1.12.1)
+let drivers = null; // pestanya «Drivers» (1.12.2)
 let currentTab = 'grabar';
 let cameraOn = false;
 let wakeLock = null;
@@ -65,6 +67,7 @@ function showTab(name, updateHash = true) {
   if (name === 'calidad') refreshQualityTab();
   if (name === 'timecode') { refreshTcDevices(); renderTcTab(); }
   if (name === 'desar') saver.renderTab(true);
+  if (name === 'drivers' && drivers) drivers.open();
 }
 
 /* =============================== Enlaces de ajustes =============================== */
@@ -1114,6 +1117,7 @@ function relocalize() {
   if (review) review.relocalize();
   if (remote) remote.render();
   if (updater) updater.relocalize();
+  if (drivers) drivers.relocalize();
   if (game) game.relocalize();
   saver.relocalize();
   if (notesUi) notesUi.render();
@@ -1469,6 +1473,8 @@ async function init() {
   notesUi = new NoteTaker({ recorder, timecode });
   remote = new RemoteSession({ osc, recorder, notes: notesUi, addOrder: addRemoteOrder });
   updater = new AppUpdater({ recorder });
+  drivers = new Drivers({ osc });
+  drivers.bind();
   review.addEventListener('takes', () => { if (currentTab === 'render') refreshRenderTab(); });
   wire();
   await osc.detectBridgeOrigin();
@@ -1496,7 +1502,7 @@ async function init() {
   review.refresh();
   requestAnimationFrame(liveLoop);
   // Para pruebas y depuración desde la consola
-  window.larryspi = { store, osc, media, recorder, review, storage, timecode, saver, notes: notesUi, liveModel, remote, updater };
+  window.larryspi = { store, osc, media, recorder, review, storage, timecode, saver, notes: notesUi, liveModel, remote, updater, drivers };
 }
 
 init().catch((err) => {
