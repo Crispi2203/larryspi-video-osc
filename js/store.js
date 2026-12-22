@@ -153,6 +153,8 @@ export function defaults() {
     notes: { tags: defaultTags(), position: 'bottom-left', duration: 6 },
     // Mando remoto (1.10): otros dispositivos de la red anotan notas, órdenes y marcas con un código
     remote: { on: false, code: '' },
+    // Actualitzacions de l'app d'Android (1.12.1): avisa quan a GitHub hi ha una APK més nova
+    update: { auto: true },
     render: {
       preset: 'alta', resolution: '1080', fps: 'source', videoBitrate: 10, audioBitrate: 192, mimeType: 'auto',
       exclude: [], excludeTags: [], timecode: true, clock: false, title: false,

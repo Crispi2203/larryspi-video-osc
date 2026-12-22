@@ -54,6 +54,7 @@ public class MainActivity extends Activity {
     private FileSaver saver;
     private RemoteServer hub;
     private JsQueue hubQueue;
+    private Updater updater;
     private PermissionRequest pendingPermission;
     private ValueCallback<Uri[]> fileCallback;
 
@@ -100,6 +101,7 @@ public class MainActivity extends Activity {
                 hubQueue.add("{\"ev\":\"close\",\"id\":" + id + "}");
             }
         });
+        updater = new Updater(this, web);
         web.addJavascriptInterface(new NativeBridge(), "LarrysPiNative");
         web.setWebViewClient(new AssetClient());
         web.setWebChromeClient(new Chrome());
@@ -376,6 +378,29 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public String info() {
             return osc.info();
+        }
+
+        /* Actualitzacions de l'app (respostes a window.__lpUpdate) */
+        @JavascriptInterface
+        public String updateInfo() {
+            return updater.info();
+        }
+
+        @JavascriptInterface
+        public void updateCheck() {
+            updater.check();
+        }
+
+        @JavascriptInterface
+        public boolean updateDownload(String url, String sha256, double versionCode) {
+            return updater.download(url, sha256, (long) versionCode);
+        }
+
+        @JavascriptInterface
+        public boolean updateInstall() {
+            if (!updater.hasReady()) return false;
+            runOnUiThread(updater::install);
+            return true;
         }
 
         /** Mando remoto: engega el servidor /remoto al port demanat (o el següent lliure) */

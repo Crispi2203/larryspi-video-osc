@@ -542,6 +542,9 @@ input[type="radio"]:checked { border-color: var(--y); background: radial-gradien
 .edit-original { border-left: 2px solid var(--y-line); padding-left: 10px; margin: 4px 0 12px; font-family: var(--font-osc); font-size: 13px; }
 /* Imatge de l'ordre a l'editor */
 .edit-thumb-field { margin: 6px 0 10px; }
+/* Ventana d'actualització de l'app d'Android */
+.update-title { margin: 0 0 8px; font: 800 20px var(--font-ui); color: var(--y); }
+.update-dialog p { margin: 0 0 10px; }
 .edit-thumb-info .btn { white-space: normal; max-width: 100%; text-align: left; justify-content: flex-start; }
 .edit-thumb { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 12px; align-items: start; }
 .edit-thumb-img { position: relative; display: block; padding: 0; width: clamp(72px, calc(96px * var(--thumb-ar, 1.7778)), 176px); height: 99px; border: 1px solid var(--line-2); border-radius: 8px; overflow: hidden; background: #111; cursor: pointer; }
