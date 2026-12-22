@@ -17,7 +17,7 @@ android {
         minSdk 29
         targetSdk 35
         versionCode buildNumber
-        versionName "1.11.${buildNumber}"
+        versionName "1.12.${buildNumber}"
     }
 
     signingConfigs {

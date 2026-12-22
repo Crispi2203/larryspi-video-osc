@@ -1,8 +1,9 @@
 // Revisión: reproductor con marcas sincronizadas, lista de órdenes (Todas / por fuente), salto al instante exacto y edición
 import {
   $, $$, el, fmtTime, fmtTC, formatArgs, parseArgsText, parseTime, escapeHtml, toast, confirmDialog,
-  promptDialog, fmtBytes, fmtDate, debounce, clamp, uid, extForMime, contrastText,
+  promptDialog, fmtBytes, fmtDate, debounce, clamp, uid, extForMime, contrastText, progressToast,
 } from './util.js';
+import { Thumbs, thumbKey, thumbTime } from './thumbs.js';
 import { store, effectiveSources, effectiveTags, tagName, NO_TAG } from './store.js';
 import { NOTE_SOURCE, isNote, noteText, noteTags, noteLine, noteShown, tagMap, overlayHooks } from './notes.js';
 import { ma3Text } from './filters.js';
@@ -139,6 +140,13 @@ export class Review extends EventTarget {
     this.editing = null;
     this.userScrollAt = 0;
     this.persist = debounce(() => this.saveNow(), 500);
+    // Miniatura del fotograma de cada ordre: es fan del vídeo net, a mesura que es veuen les files
+    this.thumbs = new Thumbs({
+      playing: () => !this.video.paused,
+      onFail: () => $('#eventList').classList.add('no-thumbs'),
+    });
+    this.editThumb = null;
+    this.renderEditThumbSoon = debounce(() => this.renderEditThumb(), 200);
     this.bind();
   }
 
@@ -196,6 +204,7 @@ export class Review extends EventTarget {
       if (none) none.textContent = tr('edit.unassigned');
       this.renderOriginal(ev);
       this.updateEditTc();
+      this.renderEditThumb();
     }
   }
 
@@ -205,6 +214,8 @@ export class Review extends EventTarget {
     this.closeEdit();
     this.take = take;
     take.events = take.events || [];
+    $('#eventList').classList.remove('no-thumbs');
+    this.thumbs.open(take);
     this.version = version;
     this.fps = Number(take.fps) || 30;
     this.tcTrack = take.tc && Array.isArray(take.tc.track) && take.tc.track.some((p) => p[1] !== null) ? take.tc.track : null;
@@ -287,6 +298,8 @@ export class Review extends EventTarget {
     this.overlay.width = w;
     this.overlay.height = h;
     $('#player').style.setProperty('--ar', `${w} / ${h}`);
+    // Les miniatures tenen la forma del vídeo (horitzontal o vertical)
+    for (const box of [$('#eventList'), $('#editView')]) box.style.setProperty('--thumb-ar', String(w / h));
     let changed = false;
     if (!this.take.width) { this.take.width = w; this.take.height = h; changed = true; }
     if (!this.take.duration && this.duration) { this.take.duration = this.duration; changed = true; }
@@ -391,10 +404,47 @@ export class Review extends EventTarget {
     const tc = this.extTc(ev.t);
     row.innerHTML = `
       <button class="ev-main" type="button" data-id="${ev.id}" title="${escapeHtml(tr('rev.goTo', { t: fmtTime(ev.t) }))}">
+        <span class="ev-body">
         <span class="ev-line1"><span class="ev-time">${fmtTime(ev.t)}</span>${tc ? `<span class="ev-tc">${tc.text}</span>` : ''}${chip}${flags ? `<span class="ev-flag">${escapeHtml(flags)}</span>` : ''}</span>
         <span class="ev-text">${ma ? escapeHtml(ma) : `${escapeHtml(ev.address)}${args ? ` <span class="args">${escapeHtml(args)}</span>` : ''}`}${ev.note ? ` <span class="args">// ${escapeHtml(ev.note)}</span>` : ''}</span>
+        </span>
       </button>
       <button class="ev-edit" type="button" data-edit="${ev.id}" aria-label="${escapeHtml(tr('rev.editAria', { t: fmtTime(ev.t) }))}">${EDIT_ICON}</button>`;
+    row.firstElementChild.prepend(this.thumbCell(row, ev));
+  }
+
+  /**
+   * Miniatura del fotograma d'una fila. L'element es reaprofita quan la fila es torna a pintar
+   * (passa sovint mentre es reprodueix) i només canvia la imatge si canvia l'instant: no parpelleja.
+   */
+  thumbCell(row, ev) {
+    let box = row._thumb;
+    if (!box) {
+      box = el('span', { class: 'ev-thumb', 'aria-hidden': 'true' }, el('img', { alt: '', decoding: 'async', draggable: 'false' }));
+      row._thumb = box;
+    }
+    const t = thumbTime(ev);
+    const ms = thumbKey(t);
+    const takeId = this.take ? this.take.id : '';
+    box.classList.toggle('is-custom', Number.isFinite(ev.thumb));
+    if (box._ms === ms && box._take === takeId) return box;
+    box._ms = ms;
+    box._take = takeId;
+    const img = box.firstChild;
+    const url = this.thumbs.peek(t);
+    if (url) {
+      img.src = url;
+      box.classList.add('is-ready');
+      return box;
+    }
+    img.removeAttribute('src');
+    box.classList.remove('is-ready');
+    this.thumbs.get(t).then((res) => {
+      if (!res || box._ms !== ms || box._take !== takeId) return;
+      img.src = res.url;
+      box.classList.add('is-ready');
+    });
+    return box;
   }
 
   /** Fila d'una nota: etiquetes amb el seu color, el text i l'ull per treure-la del render */
@@ -415,11 +465,14 @@ export class Review extends EventTarget {
     const vis = tr(ev.hidden ? 'notes.visOff' : 'notes.visOn');
     row.innerHTML = `
       <button class="ev-main" type="button" data-id="${ev.id}" title="${escapeHtml(tr('rev.goTo', { t: fmtTime(ev.t) }))}">
+        <span class="ev-body">
         <span class="ev-line1"><span class="ev-time">${fmtTime(ev.t)}</span>${tc ? `<span class="ev-tc">${tc.text}</span>` : ''}<span class="ev-chips">${chips}</span>${flags ? `<span class="ev-flag">${escapeHtml(flags)}</span>` : ''}</span>
         <span class="ev-text ev-note">${text ? escapeHtml(text) : `<span class="args">${escapeHtml(tr('notes.empty'))}</span>`}</span>
+        </span>
       </button>
       <button class="ev-vis" type="button" data-vis="${ev.id}" aria-pressed="${String(!ev.hidden)}" aria-label="${escapeHtml(vis)}" title="${escapeHtml(vis)}"><svg aria-hidden="true"><use href="#${ev.hidden ? 'i-eye-off' : 'i-eye'}"/></svg></button>
       <button class="ev-edit" type="button" data-edit="${ev.id}" aria-label="${escapeHtml(tr('rev.editAria', { t: fmtTime(ev.t) }))}">${EDIT_ICON}</button>`;
+    row.firstElementChild.prepend(this.thumbCell(row, ev));
   }
 
   /** L'ull d'una nota: surt o no al render (i a les marques de la revisió) */
@@ -647,11 +700,13 @@ export class Review extends EventTarget {
     $('#editArgs').value = formatArgs(ev.args || []);
     $('#editNote').value = ev.note || '';
     $('#editFlag').textContent = isNew ? tr('edit.new') : ev.edited ? tr('edit.edited') : '';
+    this.editThumb = Number.isFinite(ev.thumb) ? ev.thumb : null;
     this.renderOriginal(ev);
     $('#editRestore').hidden = !ev.original;
     $('#editDelete').hidden = isNew;
     $('#editDuplicate').hidden = isNew;
     this.updateEditTc();
+    this.renderEditThumb();
     $('#listView').hidden = true;
     $('#editView').hidden = false;
     (note ? $('#editNoteText') : $('#editAddress')).focus({ preventScroll: true });
@@ -686,6 +741,53 @@ export class Review extends EventTarget {
     $('#editTc').textContent = Number.isFinite(t)
       ? `${tr('edit.tc', { tc: fmtTC(t, this.fps), f: Math.floor(t * this.fps + 1e-6) })}${ext ? ` ${tr('edit.tcExt', { tc: ext.text })}` : ''}`
       : tr('edit.badTime');
+    // La imatge segueix l'instant de l'ordre si no se n'ha triat una altra
+    if (!Number.isFinite(this.editThumb)) this.renderEditThumbSoon();
+  }
+
+  /** Instant de la imatge a l'editor: el triat a mà o el que diu el camp de temps */
+  editThumbTime() {
+    if (Number.isFinite(this.editThumb)) return this.editThumb;
+    const t = parseTime($('#editTime').value, this.fps);
+    if (Number.isFinite(t) && t >= 0) return clamp(t, 0, this.duration || t);
+    return this.editing ? this.editing.t : 0;
+  }
+
+  /** Vista prèvia de la imatge de l'ordre o la nota que s'edita */
+  renderEditThumb() {
+    if (!this.editing) return;
+    const custom = Number.isFinite(this.editThumb);
+    const t = this.editThumbTime();
+    $('#editThumbWhen').textContent = tr(custom ? 'edit.imageCustom' : 'edit.imageAuto', { tc: fmtTC(t, this.fps) });
+    $('#editThumbReset').hidden = !custom;
+    const box = $('#editThumbShow');
+    const img = $('#editThumbImg');
+    const ms = thumbKey(t);
+    this.editThumbMs = ms;
+    box.classList.toggle('is-custom', custom);
+    const url = this.thumbs.peek(t);
+    if (url) {
+      img.src = url;
+      box.classList.add('is-ready');
+      return;
+    }
+    box.classList.remove('is-ready');
+    img.removeAttribute('src');
+    this.thumbs.get(t).then((res) => {
+      if (!res || !this.editing || this.editThumbMs !== ms) return;
+      img.src = res.url;
+      box.classList.add('is-ready');
+    });
+  }
+
+  /** Desa a l'ordre la imatge triada a l'editor; torna true si ha canviat */
+  applyEditThumb(ev) {
+    const next = Number.isFinite(this.editThumb) ? Math.round(this.editThumb * 1000) / 1000 : null;
+    const prev = Number.isFinite(ev.thumb) ? ev.thumb : null;
+    if (next === prev) return false;
+    if (next === null) delete ev.thumb;
+    else ev.thumb = next;
+    return true;
   }
 
   nudge(kind) {
@@ -708,8 +810,10 @@ export class Review extends EventTarget {
   saveEdit() {
     const ev = this.editing;
     if (!ev) return;
-    const t = parseTime($('#editTime').value, this.fps);
+    let t = parseTime($('#editTime').value, this.fps);
     if (!Number.isFinite(t) || t < 0) { toast(tr('edit.checkTime'), 'error'); return; }
+    // El camp mostra mil·lisegons: si no s'ha tocat, l'ordre es queda a l'instant exacte (i no surt com a editada)
+    if (!this.editIsNew && Math.abs(t - ev.t) < 0.0005) t = ev.t;
     if (isNote(ev)) { this.saveNoteEdit(ev, t); return; }
     const address = $('#editAddress').value.trim() || '/';
     if (!address.startsWith('/')) { toast(tr('edit.badAddress'), 'error'); return; }
@@ -728,6 +832,7 @@ export class Review extends EventTarget {
     Object.assign(ev, next);
     if (note) ev.note = note; else delete ev.note;
     if (!this.editIsNew && changed) ev.edited = true;
+    const imageChanged = this.applyEditThumb(ev);
     if (this.editIsNew) this.take.events.push(ev);
     this.closeEdit();
     this.rebuild();
@@ -736,7 +841,7 @@ export class Review extends EventTarget {
     this.seekTo(ev.t);
     const idx = this.filtered.indexOf(ev);
     if (idx >= 0) this.list.scrollToIndex(idx);
-    toast(tr(this.editIsNew ? 'edit.added' : changed ? 'edit.updated' : 'edit.noChanges'), 'ok', 2200);
+    toast(tr(this.editIsNew ? 'edit.added' : changed || imageChanged ? 'edit.updated' : 'edit.noChanges'), 'ok', 2200);
   }
 
   saveNoteEdit(ev, t) {
@@ -752,6 +857,7 @@ export class Review extends EventTarget {
     Object.assign(ev, next, { sourceId: NOTE_SOURCE, address: '/nota' });
     if ($('#editNoteRender').checked) delete ev.hidden; else ev.hidden = true;
     if (!this.editIsNew && changed) ev.edited = true;
+    const imageChanged = this.applyEditThumb(ev);
     // La presa es queda una còpia de les etiquetes que fa servir (per si després s'esborren o es canvien)
     const own = this.take.tags || (this.take.tags = []);
     for (const id of tags) if (!own.some((g) => g.id === id) && this.tagMap.has(id)) own.push({ ...this.tagMap.get(id) });
@@ -763,7 +869,7 @@ export class Review extends EventTarget {
     this.seekTo(ev.t);
     const idx = this.filtered.indexOf(ev);
     if (idx >= 0) this.list.scrollToIndex(idx);
-    toast(tr(this.editIsNew ? 'edit.added' : changed ? 'edit.updated' : 'edit.noChanges'), 'ok', 2200);
+    toast(tr(this.editIsNew ? 'edit.added' : changed || imageChanged ? 'edit.updated' : 'edit.noChanges'), 'ok', 2200);
   }
 
   deleteEditing() {
@@ -842,6 +948,7 @@ export class Review extends EventTarget {
   }
 
   exportAs(kind) {
+    if (kind === 'xlsx' || kind === 'notes-xlsx') { this.exportXlsx(kind); return; }
     const t = this.take;
     const name = X.baseName(t);
     const exclude = new Set(store.get('render.exclude') || []);
@@ -864,6 +971,42 @@ export class Review extends EventTarget {
     this.emit('save', { blob: new Blob([text], { type: `${type};charset=utf-8` }), name: `${name}_${suffix}.${ext}`, kind: 'export' });
   }
 
+  /** Taula o notes en Excel, amb la miniatura del fotograma de cada fila a la columna «Imatge» */
+  async exportXlsx(kind) {
+    if (!this.take) return;
+    if (this.exporting) { toast(tr('xlsx.busy'), 'warn'); return; }
+    this.exporting = true;
+    const take = this.take;
+    const notesOnly = kind === 'notes-xlsx';
+    const list = notesOnly ? X.notesOf(take) : take.events.slice();
+    const total = list.length;
+    const prog = progressToast(tr('xlsx.making', { n: 0, total }));
+    const images = new Map();
+    let done = 0;
+    let missing = 0;
+    try {
+      // La mida de les miniatures surt del vídeo: primer, que estigui obert
+      await this.thumbs.ready;
+      await Promise.all(list.map(async (ev) => {
+        const res = await this.thumbs.get(thumbTime(ev));
+        done++;
+        if (done === total || done % 3 === 0) prog.set(tr('xlsx.making', { n: done, total }));
+        if (!res) { missing++; return; }
+        images.set(ev.id, { bytes: new Uint8Array(await res.blob.arrayBuffer()), w: this.thumbs.size.w, h: this.thumbs.size.h });
+      }));
+      if (this.take !== take) return;
+      const blob = notesOnly
+        ? X.toNotesXLSX(take, this.tags, new Set(store.get('render.excludeTags') || []), images)
+        : X.toXLSX(take, this.sources, this.tags, images);
+      const suffix = tr(notesOnly ? 'file.notes' : 'file.orders');
+      this.emit('save', { blob, name: `${X.baseName(take)}_${suffix}.xlsx`, kind: 'export' });
+      if (missing) toast(tr('xlsx.noImages', { n: missing }), 'warn', 6000);
+    } finally {
+      prog.done();
+      this.exporting = false;
+    }
+  }
+
   async rename() {
     const name = await promptDialog(tr('rev.renamePrompt'), this.take.name);
     if (name === null || !name.trim()) return;
@@ -876,6 +1019,7 @@ export class Review extends EventTarget {
     const ok = await confirmDialog(tr('rev.deleteConfirm', { name: this.take.name }), { ok: tr('btn.delete'), danger: true });
     if (!ok) return;
     await storage.deleteTake(this.take);
+    this.thumbs.close();
     this.take = null;
     this.video.removeAttribute('src');
     this.video.load();
@@ -1035,6 +1179,17 @@ export class Review extends EventTarget {
     $('#editTime').addEventListener('input', () => this.updateEditTc());
     $('#editTime').addEventListener('change', () => { const t = parseTime($('#editTime').value, this.fps); if (Number.isFinite(t)) this.seekTo(t); });
     $$('[data-nudge]').forEach((b) => b.addEventListener('click', () => this.nudge(b.dataset.nudge)));
+    // Imatge de l'ordre: el fotograma que es veu ara al vídeo, o tornar al de l'instant de l'ordre
+    $('#editThumbUse').addEventListener('click', () => {
+      this.video.pause();
+      this.editThumb = clamp(this.video.currentTime || 0, 0, this.duration || 1e9);
+      this.renderEditThumb();
+    });
+    $('#editThumbReset').addEventListener('click', () => { this.editThumb = null; this.renderEditThumb(); });
+    $('#editThumbShow').addEventListener('click', () => {
+      this.video.pause();
+      this.video.currentTime = clamp(this.editThumbTime() + 0.001, 0, this.duration || 1e9);
+    });
 
     // Acciones de toma
     $('#btnTakeDownload').addEventListener('click', () => this.download());

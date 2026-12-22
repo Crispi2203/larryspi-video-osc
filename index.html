@@ -161,11 +161,13 @@
           <summary class="btn" data-i18n="rev.export">Exporta el registre</summary>
           <div class="menu-list">
             <button type="button" data-export="json" data-i18n="rev.ex.json"></button>
+            <button type="button" data-export="xlsx" data-i18n="rev.ex.xlsx"></button>
             <button type="button" data-export="csv" data-i18n="rev.ex.csv"></button>
             <button type="button" data-export="srt" data-i18n="rev.ex.srt"></button>
             <button type="button" data-export="vtt" data-i18n="rev.ex.vtt"></button>
             <button type="button" data-export="ass" data-i18n="rev.ex.ass"></button>
             <button type="button" data-export="notes-txt" data-i18n="rev.ex.notesTxt"></button>
+            <button type="button" data-export="notes-xlsx" data-i18n="rev.ex.notesXlsx"></button>
             <button type="button" data-export="notes-csv" data-i18n="rev.ex.notesCsv"></button>
           </div>
         </details>
@@ -232,6 +234,20 @@
             <button type="button" class="btn btn-sm" data-nudge="0.1">+0,1 s</button>
           </div>
           <p class="help" id="editTc"></p>
+          <div class="field edit-thumb-field">
+            <span data-i18n="edit.image">Imatge</span>
+            <div class="edit-thumb">
+              <button type="button" class="edit-thumb-img" id="editThumbShow" data-i18n-title="edit.imageShow" data-i18n-aria="edit.imageShow"><img id="editThumbImg" alt=""></button>
+              <div class="edit-thumb-info">
+                <p class="edit-thumb-when" id="editThumbWhen"></p>
+                <div class="nudge">
+                  <button type="button" class="btn btn-sm" id="editThumbUse" data-i18n="edit.imageUse">Fes servir el fotograma del vídeo</button>
+                  <button type="button" class="btn btn-sm" id="editThumbReset" hidden data-i18n="edit.imageReset">Torna al de l'ordre</button>
+                </div>
+                <p class="help" data-i18n="edit.imageHelp"></p>
+              </div>
+            </div>
+          </div>
           <div class="field note-only" hidden><span data-i18n="notes.tags">Etiquetes</span><div class="note-tags note-tags-edit" id="editTags" role="group" data-i18n-aria="notes.tags"></div></div>
           <label class="field note-only" hidden><span data-i18n="notes.text">Text de la nota</span><textarea id="editNoteText" class="input" rows="3" maxlength="500"></textarea></label>
           <label class="check note-only" hidden><input type="checkbox" id="editNoteRender"><span data-i18n="notes.render">Surt al render</span></label>

@@ -2,7 +2,7 @@
 // Al subir una versión nueva basta con subir los archivos: la app los actualiza sola la
 // siguiente vez que haya internet. Si añades o quitas archivos, cambia VERSION y la lista FILES.
 
-const VERSION = '1.11.0';
+const VERSION = '1.12.0';
 const CACHE = `larryspi-videoosc-${VERSION}`;
 const FILES = [
   './',
@@ -36,6 +36,8 @@ const FILES = [
   './js/review.js',
   './js/render.js',
   './js/exporters.js',
+  './js/xlsx.js',
+  './js/thumbs.js',
   './js/webm-fix.js',
   './icons/icon.svg',
   './icons/icon-192.png',

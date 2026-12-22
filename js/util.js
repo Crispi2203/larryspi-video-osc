@@ -221,6 +221,21 @@ export function toast(message, type = 'info', ms = 3800, action = null) {
   setTimeout(() => { box.classList.add('out'); setTimeout(() => box.remove(), 300); }, ms);
 }
 
+/** Avís que es queda a la vista mentre dura una feina llarga: set(text) l'actualitza, done() el treu */
+export function progressToast(message) {
+  if (!toastBox) {
+    toastBox = el('div', { class: 'toasts', role: 'status', 'aria-live': 'polite' });
+    document.body.append(toastBox);
+  }
+  const text = el('span', {}, message);
+  const box = el('div', { class: 'toast toast-info toast-progress' }, text);
+  toastBox.append(box);
+  return {
+    set(m) { text.textContent = m; },
+    done() { box.classList.add('out'); setTimeout(() => box.remove(), 300); },
+  };
+}
+
 /* ---------- Diálogos ---------- */
 export function confirmDialog(message, { ok = t('btn.ok'), cancel = t('btn.cancel'), danger = false } = {}) {
   return new Promise((resolve) => {
