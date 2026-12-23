@@ -159,7 +159,8 @@ export function defaults() {
       preset: 'alta', resolution: '1080', fps: 'source', videoBitrate: 10, audioBitrate: 192, mimeType: 'auto',
       exclude: [], excludeTags: [], timecode: true, clock: false, title: false,
     },
-    review: { preroll: 0, autoScroll: true, showOverlay: true },
+    // jumpStep: segons que salten els botons − i + de Revisió (1.12.3; es canvia mantenint-los premuts)
+    review: { preroll: 0, autoScroll: true, showOverlay: true, jumpStep: 1 },
   };
 }
 

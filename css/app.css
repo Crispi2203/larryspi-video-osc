@@ -544,6 +544,14 @@ input[type="radio"]:checked { border-color: var(--y); background: radial-gradien
 .edit-thumb-field { margin: 6px 0 10px; }
 /* Ventana d'actualització de l'app d'Android */
 .update-title { margin: 0 0 8px; font: 800 20px var(--font-ui); color: var(--y); }
+/* Botons − i + de Revisió: es poden mantenir premuts sense que surti el menú del navegador */
+.jump-btn { min-width: 52px; -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; touch-action: manipulation; }
+.jump-dialog { width: min(440px, calc(100vw - 24px)); }
+.jump-title { margin: 0 0 8px; font: 800 20px var(--font-ui); color: var(--y); }
+.jump-chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
+.jump-chips .btn { min-width: 64px; justify-content: center; }
+.jump-other { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+.jump-other .input { width: 90px; text-align: center; }
 .update-dialog p { margin: 0 0 10px; }
 .edit-thumb-info .btn { white-space: normal; max-width: 100%; text-align: left; justify-content: flex-start; }
 .edit-thumb { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 12px; align-items: start; }
