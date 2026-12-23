@@ -186,11 +186,11 @@
         </div>
         <canvas class="timeline" id="timeline" height="44" data-i18n-aria="rev.timeline"></canvas>
         <div class="player-tools">
-          <button class="icon-btn" type="button" data-step="-1" data-i18n-aria="rev.back1">−1 s</button>
+          <button class="icon-btn jump-btn" type="button" data-step="-1">−1 s</button>
           <button class="icon-btn" type="button" data-frame="-1" data-i18n-aria="rev.prevFrame"><svg><use href="#i-back"/></svg></button>
           <button class="icon-btn icon-btn-play" type="button" id="btnPlay" data-i18n-aria="rev.play"><svg><use href="#i-play" id="playIcon"/></svg></button>
           <button class="icon-btn" type="button" data-frame="1" data-i18n-aria="rev.nextFrame"><svg><use href="#i-fwd"/></svg></button>
-          <button class="icon-btn" type="button" data-step="1" data-i18n-aria="rev.fwd1">+1 s</button>
+          <button class="icon-btn jump-btn" type="button" data-step="1">+1 s</button>
           <button class="review-tc" id="reviewTc" type="button" data-i18n-title="rev.timeEdit" data-i18n-aria="rev.timeEdit">00:00:00:00</button>
           <input class="input input-sm input-mono review-tc-input" id="reviewTcInput" hidden autocomplete="off" spellcheck="false" placeholder="hh:mm:ss" enterkeyhint="go" data-i18n-aria="rev.timeInput">
           <select id="rate" class="input input-sm" data-i18n-aria="rev.speed">
@@ -387,16 +387,6 @@
           <ul class="remote-peers" id="remotePeers" hidden data-i18n-aria="rm.peers"></ul>
         </div>
       </div>
-    </div>
-  </fieldset>
-
-  <fieldset class="group native-only" id="updateGroup">
-    <legend data-i18n="upd.title">Actualitzacions de l'app</legend>
-    <label class="check"><input type="checkbox" data-bind="update.auto"><span data-i18n="upd.auto"></span></label>
-    <p class="help" id="updateStatus" aria-live="polite"></p>
-    <div class="row">
-      <button class="btn" id="btnUpdateCheck" type="button" data-i18n="upd.check">Comprova-ho ara</button>
-      <button class="btn btn-primary" id="btnUpdateNow" type="button" hidden data-i18n="upd.install">Actualitza</button>
     </div>
   </fieldset>
 
@@ -677,6 +667,16 @@
   <fieldset class="group">
     <legend data-i18n="drv.android">App d'Android</legend>
     <div class="dest-list" id="driversAndroid"></div>
+  </fieldset>
+
+  <fieldset class="group native-only" id="updateGroup">
+    <legend data-i18n="upd.title">Actualitzacions de l'app</legend>
+    <label class="check"><input type="checkbox" data-bind="update.auto"><span data-i18n="upd.auto"></span></label>
+    <p class="help" id="updateStatus" aria-live="polite"></p>
+    <div class="row">
+      <button class="btn" id="btnUpdateCheck" type="button" data-i18n="upd.check">Comprova-ho ara</button>
+      <button class="btn btn-primary" id="btnUpdateNow" type="button" hidden data-i18n="upd.install">Actualitza</button>
+    </div>
   </fieldset>
 </section>
 

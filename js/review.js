@@ -76,6 +76,11 @@ class VirtualList {
   }
 }
 
+/** Segons per als botons de salt: «1», «0,5», «10» */
+function fmtSeconds(n) {
+  return String(Math.round(n * 10) / 10).replace('.', ',');
+}
+
 /** 3723.4 → «01:02:03» */
 function hms(sec) {
   const s = Math.max(0, Math.floor(sec));
@@ -187,6 +192,7 @@ export class Review extends EventTarget {
   /** Torna a escriure els textos després de canviar d'idioma */
   relocalize() {
     this.renderTakeOptions();
+    this.renderJump();
     if (!this.take) return;
     this.refreshSources(); // el nom de la font «Notes» i els de les etiquetes d'exemple canvien d'idioma
     this.model.setEvents(this.take.events, (e) => e.t);
@@ -580,6 +586,108 @@ export class Review extends EventTarget {
   }
 
   step(sec) { this.video.pause(); this.video.currentTime = clamp(this.video.currentTime + sec, 0, this.duration || 1e9); }
+
+  /* ---- Botons − i +: un toc salta; mantenint-los premuts es tria quants segons (1, 5, 10…) ---- */
+  jumpStep() {
+    const s = Number(store.get('review.jumpStep'));
+    return Number.isFinite(s) && s > 0 ? s : 1;
+  }
+
+  renderJump() {
+    const n = fmtSeconds(this.jumpStep());
+    for (const b of $$('[data-step]')) {
+      const back = Number(b.dataset.step) < 0;
+      const label = tr(back ? 'rev.backN' : 'rev.fwdN', { n });
+      b.textContent = `${back ? '−' : '+'}${n} s`;
+      b.setAttribute('aria-label', label);
+      b.title = `${label}. ${tr('rev.jumpHold')}`;
+    }
+  }
+
+  setJump(sec) {
+    const v = Math.round(clamp(sec, 0.1, 3600) * 10) / 10;
+    store.set('review.jumpStep', v);
+    this.renderJump();
+    toast(tr('rev.jumpSet', { n: fmtSeconds(v) }), 'ok', 2000);
+  }
+
+  bindJump() {
+    const HOLD = 550; // ms per obrir l'elecció
+    for (const b of $$('[data-step]')) {
+      let timer = null;
+      let held = false;
+      let x0 = 0;
+      let y0 = 0;
+      const stop = () => { clearTimeout(timer); timer = null; };
+      b.addEventListener('pointerdown', (e) => {
+        if (e.button !== 0) return;
+        held = false;
+        x0 = e.clientX;
+        y0 = e.clientY;
+        stop();
+        timer = setTimeout(() => { timer = null; held = true; this.openJump(b); }, HOLD);
+      });
+      // Si el dit es mou (s'està desplaçant la pàgina), no és mantenir premut
+      b.addEventListener('pointermove', (e) => { if (timer && Math.hypot(e.clientX - x0, e.clientY - y0) > 12) stop(); });
+      for (const ev of ['pointerup', 'pointerleave', 'pointercancel']) b.addEventListener(ev, stop);
+      // Clic dret o tecla de menú: també obre l'elecció (i, en mantenir premut, sense el menú del navegador)
+      b.addEventListener('contextmenu', (e) => {
+        e.preventDefault();
+        if (timer || e.pointerType === 'touch') return;
+        held = true;
+        this.openJump(b);
+      });
+      b.addEventListener('click', (e) => {
+        if (held) { held = false; e.preventDefault(); return; }
+        this.step(Number(b.dataset.step) * this.jumpStep());
+      });
+    }
+    this.renderJump();
+  }
+
+  openJump(btn) {
+    if (this.jumpDlg) return;
+    const cur = this.jumpStep();
+    const presets = [1, 2, 5, 10, 15, 30, 60];
+    const input = el('input', {
+      class: 'input input-sm input-mono', type: 'text', inputmode: 'decimal', autocomplete: 'off',
+      value: presets.includes(cur) ? '' : fmtSeconds(cur), placeholder: '3', 'aria-label': tr('rev.jumpOther'),
+    });
+    const chips = el('div', { class: 'jump-chips', role: 'group', 'aria-label': tr('rev.jumpTitle') },
+      ...presets.map((n) => el('button', {
+        type: 'button', class: `btn btn-sm${n === cur ? ' btn-primary' : ''}`, 'aria-pressed': String(n === cur), dataset: { s: String(n) },
+      }, `${fmtSeconds(n)} s`)));
+    const dlg = el('dialog', { class: 'dialog jump-dialog', 'aria-labelledby': 'jumpTitle' },
+      el('form', { method: 'dialog' },
+        el('h2', { id: 'jumpTitle', class: 'jump-title' }, tr('rev.jumpTitle')),
+        el('p', { class: 'help' }, tr('rev.jumpHelp')),
+        chips,
+        el('label', { class: 'jump-other' }, el('span', {}, tr('rev.jumpOther')), input, el('span', {}, 's')),
+        el('div', { class: 'dialog-actions' },
+          el('button', { value: 'cancel', class: 'btn' }, tr('btn.cancel')),
+          el('button', { value: 'ok', class: 'btn btn-primary' }, tr('btn.ok')))));
+    chips.addEventListener('click', (e) => {
+      const c = e.target.closest('[data-s]');
+      if (!c) return;
+      this.setJump(Number(c.dataset.s));
+      dlg.close('chosen');
+    });
+    // Intro al camp: és «D'acord», no el primer botó del formulari
+    input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); dlg.close('ok'); } });
+    dlg.addEventListener('close', () => {
+      if (dlg.returnValue === 'ok') {
+        const v = parseFloat(String(input.value).trim().replace(',', '.'));
+        if (Number.isFinite(v) && v > 0) this.setJump(v);
+        else if (input.value.trim()) toast(tr('rev.jumpBad'), 'error', 4000);
+      }
+      dlg.remove();
+      this.jumpDlg = null;
+      btn.focus();
+    });
+    document.body.append(dlg);
+    this.jumpDlg = dlg;
+    dlg.showModal();
+  }
 
   frame(n) { this.step(n / this.fps); }
 
@@ -1086,7 +1194,7 @@ export class Review extends EventTarget {
     $('#takeSelect').addEventListener('change', (e) => this.loadTake(e.target.value));
     $('#versionSelect').addEventListener('change', (e) => { this.version = e.target.value; this.loadVideo(); });
     $('#btnPlay').addEventListener('click', () => this.togglePlay());
-    $$('[data-step]').forEach((b) => b.addEventListener('click', () => this.step(Number(b.dataset.step))));
+    this.bindJump();
     $$('[data-frame]').forEach((b) => b.addEventListener('click', () => this.frame(Number(b.dataset.frame))));
     $('#rate').addEventListener('change', (e) => { v.playbackRate = Number(e.target.value); });
 
