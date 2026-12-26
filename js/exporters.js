@@ -1,4 +1,4 @@
-// Exportación del registro OSC: JSON (proyecto), CSV, Excel con imágenes, SRT, WebVTT y ASS (marcas con color para FFmpeg),
+// Exportación del registro OSC: JSON (proyecto), CSV, Excel con imágenes, SRT, WebVTT y ASS (marcas con color, para FFmpeg y reproductores),
 // y el informe de notas de dirección (por orden y por departamento)
 import { fmtTC, fmtTime, formatArgs, eventText, safeFileName, fmtDate } from './util.js';
 import { buildXlsx } from './xlsx.js';
@@ -312,10 +312,6 @@ export function toNotesTXT(take, tags = take.tags || []) {
     out.push('', `== ${name} (${list.length}) ==`, ...list.map((e) => line(e, id)));
   }
   return out.join('\r\n') + '\r\n';
-}
-
-export function ffmpegCommand(videoName, assName, outName, { crf = 20, audioKbps = 160 } = {}) {
-  return `ffmpeg -i "${videoName}" -vf "ass=${assName}" -c:v libx264 -preset veryfast -crf ${crf} -pix_fmt yuv420p -c:a aac -b:a ${audioKbps}k -movflags +faststart "${outName}"`;
 }
 
 export function baseName(take) {

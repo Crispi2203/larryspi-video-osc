@@ -216,7 +216,7 @@ export class AppUpdater {
     this.downloading = { version: info.version, toast: progressToast(t('upd.downloading', { v: info.version, p: 0 })) };
   }
 
-  /* ---------- Apartat «Actualitzacions de l'app» (pestanya OSC) ---------- */
+  /* ---------- Apartat «Actualitzacions de l'app» (pestanya Drivers des de la 1.12.3) ---------- */
 
   render() {
     const box = $('#updateStatus');

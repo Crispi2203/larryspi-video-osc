@@ -161,6 +161,8 @@ export function defaults() {
     },
     // jumpStep: segons que salten els botons − i + de Revisió (1.12.3; es canvia mantenint-los premuts)
     review: { preroll: 0, autoScroll: true, showOverlay: true, jumpStep: 1 },
+    // Estat de la pantalla que es recorda: fonts OSC plegades (1.12.4, ids)
+    ui: { foldedSources: [] },
   };
 }
 

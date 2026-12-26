@@ -1,6 +1,6 @@
 {
   "name": "larryspi-osc-bridge",
-  "version": "1.12.3",
+  "version": "1.12.4",
   "description": "Puente OSC (UDP/TCP) → WebSocket para LarrysPiVideoOSC. Sin dependencias.",
   "main": "bridge.js",
   "bin": { "larryspi-osc-bridge": "bridge.js" },

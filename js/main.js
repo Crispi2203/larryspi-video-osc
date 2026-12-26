@@ -31,7 +31,7 @@ const media = new Media();
 const recorder = new TakeRecorder();
 const liveModel = new OverlayModel();
 let review = null;
-let notesUi = null; // notes de direcció de la pestanya Gravar
+let notesUi = null; // notes de direcció (pestanya Marques des de la 1.12.4; abans a Gravar)
 let remote = null; // mando remoto (1.10)
 let updater = null; // avís de versió nova de l'APK (1.12.1)
 let drivers = null; // pestanya «Drivers» (1.12.2)
@@ -142,11 +142,52 @@ function rangeField(label, bind, min, max, step, fmt) {
     el('input', { type: 'range', min, max, step, 'data-bind': bind, 'data-type': 'number' }));
 }
 
+/** Fonts plegades (1.12.4): ids de les que només mostren la capçalera (nom, activa i estat del port) */
+function foldedIds() {
+  return new Set(store.get('ui.foldedSources') || []);
+}
+
+function setFolded(ids) {
+  const live = new Set(store.get('sources').map((s) => s.id));
+  store.set('ui.foldedSources', [...ids].filter((id) => live.has(id)), { silent: true });
+}
+
+/** Plega o desplega una font sense tornar a dibuixar la llista (es manté el focus i el que s'estava escrivint) */
+function foldSource(card, folded) {
+  const ids = foldedIds();
+  if (folded) ids.add(card.dataset.id); else ids.delete(card.dataset.id);
+  setFolded(ids);
+  applyFold(card, folded);
+  updateFoldAll();
+}
+
+function applyFold(card, folded) {
+  card.classList.toggle('folded', folded);
+  $('.source-body', card).hidden = folded;
+  const b = $('.src-fold', card);
+  b.setAttribute('aria-expanded', String(!folded));
+  b.title = t(folded ? 'src.unfold' : 'src.fold');
+}
+
+/** Botó «Plega-les totes / Desplega-les totes»: només amb dues fonts o més */
+function updateFoldAll() {
+  const cards = $$('#sourcesEditor .source-card');
+  $('#srcTools').hidden = cards.length < 2;
+  const anyOpen = cards.some((c) => !c.classList.contains('folded'));
+  const b = $('#btnFoldAll');
+  b.textContent = t(anyOpen ? 'src.foldAll' : 'src.unfoldAll');
+  b.dataset.fold = anyOpen ? '1' : '0';
+}
+
 function sourceCard(s, i) {
   const p = `sources.${i}`;
-  return el('div', { class: `source-card${s.enabled ? '' : ' disabled'}`, style: { '--c': s.color }, dataset: { id: s.id, index: i } },
+  const folded = foldedIds().has(s.id);
+  const bodyId = `src-body-${s.id}`;
+  return el('div', { class: `source-card${s.enabled ? '' : ' disabled'}${folded ? ' folded' : ''}`, style: { '--c': s.color }, dataset: { id: s.id, index: i } },
     el('div', { class: 'source-head' },
-      el('span', { class: 'chip', style: { '--c': s.color, '--tc': s.textColor } }, s.name || t('src.noName')),
+      el('button', { class: 'src-fold', type: 'button', dataset: { act: 'fold' }, 'aria-expanded': String(!folded), 'aria-controls': bodyId, title: t(folded ? 'src.unfold' : 'src.fold') },
+        el('span', { class: 'src-fold-icon', 'aria-hidden': 'true', html: '<svg><use href="#i-chev"/></svg>' }),
+        el('span', { class: 'chip', style: { '--c': s.color, '--tc': s.textColor } }, s.name || t('src.noName'))),
       el('label', { class: 'check check-sm' }, el('input', { type: 'checkbox', 'data-bind': `${p}.enabled` }), el('span', {}, t('src.active'))),
       el('span', { class: 'port-badge', dataset: { port: String(s.port || '') } }),
       el('span', { class: 'spacer' }),
@@ -154,6 +195,7 @@ function sourceCard(s, i) {
       el('button', { class: 'btn btn-sm', type: 'button', dataset: { act: 'selftest' }, title: t('src.selftestTitle') }, t('src.selftest')),
       el('button', { class: 'btn btn-sm btn-danger-ghost', type: 'button', dataset: { act: 'remove' } }, t('src.remove'))),
     el('p', { class: 'src-warn', role: 'status', hidden: true }),
+    el('div', { class: 'source-body', id: bodyId, hidden: folded },
     el('div', { class: 'source-grid' },
       field(t('src.name'), el('input', { class: 'input', maxlength: '16', 'data-bind': `${p}.name`, autocomplete: 'off' })),
       field(t('src.port'), el('input', { class: 'input', type: 'number', min: '1', max: '65535', placeholder: t('src.anyPort'), 'data-bind': `${p}.port`, 'data-type': 'number' })),
@@ -172,7 +214,7 @@ function sourceCard(s, i) {
         rangeField(t('src.opacity'), `${p}.opacity`, 0.2, 1, 0.05, 'pct'),
         field(t('src.offset'), el('input', { class: 'input', type: 'number', step: '10', 'data-bind': `${p}.offsetMs`, 'data-type': 'number' }), t('src.offsetHelp')),
         el('label', { class: 'check wide' }, el('input', { type: 'checkbox', 'data-bind': `${p}.showTime` }), el('span', {}, t('src.showTime'))))),
-    filterBlock(s, p));
+    filterBlock(s, p)));
 }
 
 /** Què es desa d'aquesta font: seqüències i tipus de missatge a la MA3; adreces a totes */
@@ -239,6 +281,7 @@ function renderSources() {
   bindInputs(box);
   updatePortBadges();
   updateShadowWarnings();
+  updateFoldAll();
   renderLeds();
   showStats();
 }
@@ -590,6 +633,7 @@ function liveLoop() {
   const recT = recorder.active ? recorder.currentTime : 0;
   const tc = fmtTC(recT, fps);
   if (tc !== lastTc) { $('#tc').textContent = tc; lastTc = tc; }
+  if (currentTab === 'marcas' && recorder.active) updateNotesRec(recT);
   const ext = timecode.at();
   updateTcReadouts(ext);
   meterTick();
@@ -703,6 +747,19 @@ function onRecButton() {
   stopRecording();
 }
 
+/** Pastilla REC / PAUSA amb el temps de la presa a la targeta de notes (pestanya Marques) */
+let lastNotesRec = '';
+function updateNotesRec(recT = recorder.active ? recorder.currentTime : 0) {
+  const pill = $('#notesRec');
+  const st = recorder.state;
+  const on = st === 'recording' || st === 'paused';
+  pill.hidden = !on;
+  pill.classList.toggle('paused', st === 'paused');
+  if (!on) { lastNotesRec = ''; return; }
+  const text = `${st === 'paused' ? t('rec.paused') : 'REC'} ${fmtTime(recT, 0)}`;
+  if (text !== lastNotesRec) { pill.textContent = text; lastNotesRec = text; }
+}
+
 function updateRecUi() {
   const st = recorder.state;
   const rec = $('#btnRec');
@@ -716,6 +773,7 @@ function updateRecUi() {
   $('#btnPauseLabel').textContent = t(st === 'paused' ? 'rec.btn.resume' : 'rec.btn.pause');
   $('#btnStop').disabled = !(st === 'recording' || st === 'paused');
   if (notesUi) notesUi.updateState();
+  updateNotesRec();
   $('#tc').dataset.state = st;
   const hud = $('#hudRec');
   hud.hidden = !(st === 'recording' || st === 'paused');
@@ -798,12 +856,10 @@ function updateRenderOptions() {
   const est = $('#renderEstimate');
   const btn = $('#btnRender');
   btn.disabled = !take || Boolean(rendering);
-  if (!take) { est.textContent = ''; $('#ffmpegCmd').textContent = t('r.noTakeCmd'); return; }
+  if (!take) { est.textContent = ''; return; }
   const { w, h } = outputSize(take.width || 1920, take.height || 1080, r.resolution);
   const bytes = estimateSize(take.duration || 0, Number(r.videoBitrate) || 6, Number(r.audioBitrate) || 160);
   est.textContent = t('r.estimate', { w, h, size: fmtBytes(bytes), dur: fmtTime(take.duration || 0, 0) });
-  const base = X.baseName(take);
-  $('#ffmpegCmd').textContent = X.ffmpegCommand(`${base}.${extForMime(take.mimeType)}`, `${base}_${t('file.marks')}.ass`, `${base}_final.mp4`, { audioKbps: Number(r.audioBitrate) || 160 });
 }
 
 /** Render: quins departaments (etiquetes de les notes) surten al vídeo final */
@@ -1234,6 +1290,13 @@ function wire() {
     renderSources();
     osc.sendPorts();
   });
+  $('#btnFoldAll').addEventListener('click', (e) => {
+    const fold = e.currentTarget.dataset.fold === '1';
+    const cards = $$('#sourcesEditor .source-card');
+    setFolded(fold ? cards.map((c) => c.dataset.id) : []);
+    cards.forEach((c) => applyFold(c, fold));
+    updateFoldAll();
+  });
   $('#sourcesEditor').addEventListener('click', async (e) => {
     const b = e.target.closest('button[data-act]');
     if (!b) return;
@@ -1241,10 +1304,13 @@ function wire() {
     const i = Number(card.dataset.index);
     const s = store.get('sources')[i];
     if (!s) return;
-    if (b.dataset.act === 'remove') {
+    if (b.dataset.act === 'fold') {
+      foldSource(card, !card.classList.contains('folded'));
+    } else if (b.dataset.act === 'remove') {
       if (!(await confirmDialog(t('src.removeConfirm', { name: s.name }), { ok: t('src.remove'), danger: true }))) return;
       store.get('sources').splice(i, 1);
       store.touch('sources');
+      setFolded(foldedIds());
       renderSources();
       osc.sendPorts();
     } else if (b.dataset.act === 'test') {
@@ -1266,26 +1332,6 @@ function wire() {
   $('#renderPreset').addEventListener('change', (e) => applyPreset(e.target.value));
   $('#btnRender').addEventListener('click', startRender);
   $('#btnRenderCancel').addEventListener('click', () => { if (rendering) rendering.abort(); });
-  $('#btnCopyCmd').addEventListener('click', async () => {
-    try { await navigator.clipboard.writeText($('#ffmpegCmd').textContent); toast(t('r.copied'), 'ok', 2000); } catch { toast(t('r.copyFail'), 'warn'); }
-  });
-  $('#btnDlClean').addEventListener('click', async () => {
-    const take = selectedRenderTake();
-    if (!take) return;
-    const blob = await loadTakeBlob(take, 'clean');
-    if (blob) saver.open({ blob, name: `${X.baseName(take)}.${extForMime(take.mimeType)}`, kind: 'take' });
-  });
-  $('#btnDlAss').addEventListener('click', () => {
-    const take = selectedRenderTake();
-    if (!take) return;
-    const ov = store.get('overlay');
-    const { hide, textOf, positionOf } = overlayHooks(effectiveTags(take, store.get('notes.tags')), new Set(store.get('render.excludeTags') || []));
-    const text = X.toASS(take, effectiveSources(take, store.get('sources')), {
-      exclude: new Set(store.get('render.exclude') || []), width: take.width, height: take.height, overlay: ov, timecode: ov.timecode, fps: Number(take.fps) || 30,
-      hide, textOf, positionOf,
-    });
-    saver.open({ blob: new Blob([text], { type: 'text/plain;charset=utf-8' }), name: `${X.baseName(take)}_${t('file.marks')}.ass`, kind: 'export' });
-  });
 
   // Cambios de ajustes
   store.addEventListener('change', (e) => {
@@ -1342,13 +1388,14 @@ function wire() {
   document.addEventListener('keydown', (e) => {
     if (e.metaKey || e.ctrlKey || e.altKey) return;
     if (e.target.closest('input, textarea, select, button, a, [contenteditable], dialog')) return;
-    if (currentTab === 'grabar') {
+    if (currentTab === 'grabar' || currentTab === 'marcas') {
       const k = e.key.toLowerCase();
       if (k === 'r') { startRecording(); e.preventDefault(); }
       else if (k === 'p' || e.key === ' ') { if (recorder.state === 'paused') recorder.resume(); else if (recorder.state === 'recording') recorder.pause(); e.preventDefault(); }
       else if (e.key === 'S') { stopRecording(); e.preventDefault(); }
-      else if (k === 'n') { notesUi.focusText(); e.preventDefault(); }
-      else if (/^[1-9]$/.test(e.key)) { notesUi.toggleIndex(Number(e.key) - 1); e.preventDefault(); }
+      // Les notes són a la pestanya Marques (1.12.4): N i 1–9 hi porten des de Gravar
+      else if (k === 'n') { if (notesUi.active) showTab('marcas'); notesUi.focusText(); e.preventDefault(); }
+      else if (/^[1-9]$/.test(e.key)) { if (notesUi.active) showTab('marcas'); notesUi.toggleIndex(Number(e.key) - 1); e.preventDefault(); }
     } else if (currentTab === 'revision' && review.onKey(e)) e.preventDefault();
   });
 
