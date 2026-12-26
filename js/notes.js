@@ -72,7 +72,7 @@ export function tagChip(tag) {
   return el('span', { class: 'chip', style: { '--c': tag.color, '--tc': contrastText(tag.color) } }, tagName(tag));
 }
 
-/* ======================= Pestanya Gravar: prendre notes ======================= */
+/* ======================= Pestanya Marques (1.12.4; abans Gravar): prendre notes ======================= */
 export class NoteTaker {
   /** recorder: TakeRecorder; timecode: per mostrar el TC extern de la nota en curs */
   constructor({ recorder, timecode }) {

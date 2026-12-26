@@ -27,6 +27,7 @@
     <symbol id="i-down" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11M7 10.5l5 5 5-5M5 20h14"/></symbol>
     <symbol id="i-back" viewBox="0 0 24 24"><path d="M6 5h2.2v14H6zM19 5.5v13L9.5 12z"/></symbol>
     <symbol id="i-fwd" viewBox="0 0 24 24"><path d="M15.8 5H18v14h-2.2zM5 5.5v13l9.5-6.5z"/></symbol>
+    <symbol id="i-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></symbol>
     <symbol id="i-tag" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M3 12V4h8l10 10-8 8z"/><circle cx="7.5" cy="8.5" r="1.4" fill="currentColor" stroke="none"/></symbol>
     <symbol id="i-eye" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></symbol>
     <symbol id="i-eye-off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.6-6.5 10-6.5c2 0 3.7.6 5.1 1.5M22 12s-3.6 6.5-10 6.5c-2 0-3.7-.6-5.1-1.5"/><path d="M4 20 20 4"/></symbol>
@@ -61,6 +62,7 @@
     <button role="tab" id="t-camara" data-tab="camara" aria-controls="tab-camara" aria-selected="false" data-i18n="tab.camara">Càmera</button>
     <button role="tab" id="t-audio" data-tab="audio" aria-controls="tab-audio" aria-selected="false" data-i18n="tab.audio">Àudio</button>
     <button role="tab" id="t-osc" data-tab="osc" aria-controls="tab-osc" aria-selected="false" data-i18n="tab.osc">OSC</button>
+    <button role="tab" id="t-marcas" data-tab="marcas" aria-controls="tab-marcas" aria-selected="false" data-i18n="tab.marcas">Marques</button>
     <button role="tab" id="t-timecode" data-tab="timecode" aria-controls="tab-timecode" aria-selected="false" data-i18n="tab.timecode">Timecode</button>
     <button role="tab" id="t-calidad" data-tab="calidad" aria-controls="tab-calidad" aria-selected="false" data-i18n="tab.calidad">Qualitat</button>
     <button role="tab" id="t-render" data-tab="render" aria-controls="tab-render" aria-selected="false" data-i18n="tab.render">Render</button>
@@ -111,23 +113,7 @@
       <div class="deck-row">
         <label class="project-field"><span data-i18n="rec.project">Projecte</span><input id="projectName" class="input" data-bind="project.name" autocomplete="off"></label>
       </div>
-      <section class="notes-card" id="notesCard" aria-labelledby="notesTitle">
-        <div class="notes-head">
-          <h2 id="notesTitle" data-i18n="notes.title">Notes</h2>
-          <span class="note-when" id="noteWhen" hidden></span>
-          <span class="spacer"></span>
-          <button class="btn btn-sm btn-ghost" id="btnNoteTags" type="button" data-i18n-title="notes.tagsBtnTitle" data-i18n-aria="notes.tagsBtn"><svg><use href="#i-tag"/></svg><span data-i18n="notes.tagsBtn">Etiquetes</span></button>
-        </div>
-        <div class="note-tags" id="noteTags" role="group" data-i18n-aria="notes.tags"></div>
-        <div class="note-compose">
-          <input id="noteText" class="input" autocomplete="off" enterkeyhint="done" maxlength="500" data-i18n-aria="notes.text" disabled>
-          <button class="btn btn-primary" id="btnNoteSave" type="button" disabled data-i18n="notes.save">Anota</button>
-          <button class="icon-btn" id="btnNoteCancel" type="button" hidden data-i18n-aria="notes.discard" data-i18n-title="notes.discard">×</button>
-        </div>
-        <ol class="note-recent" id="noteRecent" hidden data-i18n-aria="notes.recent"></ol>
-        <p class="remote-badge" id="remoteBadge" role="status" hidden></p>
-        <p class="help" data-i18n="notes.help"></p>
-      </section>
+      <p class="remote-badge" id="remoteBadge" role="status" hidden></p>
       <div class="meters">
         <div class="src-leds" id="srcLeds"></div>
         <div class="audio-meter" data-i18n-aria="meter.aria">
@@ -371,6 +357,55 @@
     <label class="check"><input type="checkbox" data-bind="osc.demo"><span data-i18n="osc.demo"></span></label>
   </fieldset>
 
+  <fieldset class="group web-only" id="offlineGroup">
+    <legend data-i18n="off.title">Fes-la servir sense internet</legend>
+    <div class="status-box" id="offlineStatus" data-state="connecting"></div>
+    <div class="row">
+      <button class="btn btn-primary" id="btnInstall" type="button" hidden data-i18n="off.install">Instal·la en aquest dispositiu</button>
+    </div>
+    <p class="help" id="offlineIos" hidden data-i18n="off.ios"></p>
+    <p class="help" id="offlineIosCert" hidden data-i18n="off.iosCert"></p>
+    <p class="help" data-i18n="off.network"></p>
+  </fieldset>
+
+  <fieldset class="group">
+    <legend data-i18n="osc.sources">Fonts OSC i marques d'aigua</legend>
+    <div class="src-tools" id="srcTools" hidden><button class="btn btn-sm btn-ghost" id="btnFoldAll" type="button"></button></div>
+    <div id="sourcesEditor" class="sources"></div>
+    <div class="row add-source">
+      <select id="sourcePreset" class="input" data-i18n-aria="osc.presetAria">
+        <option value="ma3">grandMA3</option>
+        <option value="qlab">QLab</option>
+        <option value="eos">ETC Eos</option>
+        <option value="resolume">Resolume</option>
+        <option value="any" data-i18n="osc.presetAny"></option>
+      </select>
+      <button class="btn btn-accent" id="btnAddSource" type="button" data-i18n="osc.addSource">Afegeix una font</button>
+    </div>
+  </fieldset>
+</section>
+
+<!-- ============================== MARQUES ============================== -->
+<section id="tab-marcas" class="panel settings" role="tabpanel" aria-labelledby="t-marcas" hidden>
+  <h1 data-i18n="tab.marcas">Marques</h1>
+  <section class="notes-card" id="notesCard" aria-labelledby="notesTitle">
+    <div class="notes-head">
+      <h2 id="notesTitle" data-i18n="notes.title">Notes</h2>
+      <span class="notes-rec" id="notesRec" role="status" hidden></span>
+      <span class="note-when" id="noteWhen" hidden></span>
+      <span class="spacer"></span>
+      <button class="btn btn-sm btn-ghost" id="btnNoteTags" type="button" data-i18n-title="notes.tagsBtnTitle" data-i18n-aria="notes.tagsBtn"><svg><use href="#i-tag"/></svg><span data-i18n="notes.tagsBtn">Etiquetes</span></button>
+    </div>
+    <div class="note-tags" id="noteTags" role="group" data-i18n-aria="notes.tags"></div>
+    <div class="note-compose">
+      <input id="noteText" class="input" autocomplete="off" enterkeyhint="done" maxlength="500" data-i18n-aria="notes.text" disabled>
+      <button class="btn btn-primary" id="btnNoteSave" type="button" disabled data-i18n="notes.save">Anota</button>
+      <button class="icon-btn" id="btnNoteCancel" type="button" hidden data-i18n-aria="notes.discard" data-i18n-title="notes.discard">×</button>
+    </div>
+    <ol class="note-recent" id="noteRecent" hidden data-i18n-aria="notes.recent"></ol>
+    <p class="help" data-i18n="notes.help"></p>
+  </section>
+
   <fieldset class="group" id="remoteGroup">
     <legend data-i18n="rm.title">Mando remoto</legend>
     <p class="help" data-i18n="rm.help"></p>
@@ -390,33 +425,7 @@
     </div>
   </fieldset>
 
-  <fieldset class="group web-only" id="offlineGroup">
-    <legend data-i18n="off.title">Fes-la servir sense internet</legend>
-    <div class="status-box" id="offlineStatus" data-state="connecting"></div>
-    <div class="row">
-      <button class="btn btn-primary" id="btnInstall" type="button" hidden data-i18n="off.install">Instal·la en aquest dispositiu</button>
-    </div>
-    <p class="help" id="offlineIos" hidden data-i18n="off.ios"></p>
-    <p class="help" id="offlineIosCert" hidden data-i18n="off.iosCert"></p>
-    <p class="help" data-i18n="off.network"></p>
-  </fieldset>
-
-  <fieldset class="group">
-    <legend data-i18n="osc.sources">Fonts OSC i marques d'aigua</legend>
-    <div id="sourcesEditor" class="sources"></div>
-    <div class="row add-source">
-      <select id="sourcePreset" class="input" data-i18n-aria="osc.presetAria">
-        <option value="ma3">grandMA3</option>
-        <option value="qlab">QLab</option>
-        <option value="eos">ETC Eos</option>
-        <option value="resolume">Resolume</option>
-        <option value="any" data-i18n="osc.presetAny"></option>
-      </select>
-      <button class="btn btn-accent" id="btnAddSource" type="button" data-i18n="osc.addSource">Afegeix una font</button>
-    </div>
-  </fieldset>
-
-  <fieldset class="group">
+  <fieldset class="group" id="marksGroup">
     <legend data-i18n="osc.other">Altres marques</legend>
     <div class="grid-2 grid-pairs">
       <label class="check"><input type="checkbox" data-bind="overlay.timecode"><span data-i18n="osc.tc"></span></label>
@@ -435,7 +444,7 @@
       <input type="range" min="0" max="12" step="0.5" data-bind="overlay.margin" data-type="number"></label>
   </fieldset>
 
-  <fieldset class="group">
+  <fieldset class="group" id="logGroup">
     <legend data-i18n="osc.log">Registre</legend>
     <label class="check"><input type="checkbox" data-bind="osc.keepUnmatched"><span data-i18n="osc.keepUnmatched"></span></label>
     <label class="check"><input type="checkbox" data-bind="osc.logDuringPause"><span data-i18n="osc.logPause"></span></label>
@@ -618,17 +627,6 @@
       </div>
     </div>
   </div>
-
-  <fieldset class="group">
-    <legend data-i18n="r.ffmpeg">Render ràpid a l'ordinador (FFmpeg)</legend>
-    <p class="help" data-i18n="r.ffmpegHelp"></p>
-    <pre class="cmd" id="ffmpegCmd"></pre>
-    <div class="row">
-      <button class="btn" id="btnCopyCmd" type="button" data-i18n="r.copyCmd">Copia l'ordre</button>
-      <button class="btn" id="btnDlClean" type="button"><svg><use href="#i-down"/></svg><span data-i18n="r.clean">Vídeo net</span></button>
-      <button class="btn" id="btnDlAss" type="button"><svg><use href="#i-down"/></svg><span data-i18n="r.ass">Marques .ass</span></button>
-    </div>
-  </fieldset>
 </section>
 <!-- ============================== DESAR ============================== -->
 <section id="tab-desar" class="panel settings" role="tabpanel" aria-labelledby="t-desar" hidden>
