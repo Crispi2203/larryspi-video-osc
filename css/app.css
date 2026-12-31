@@ -976,3 +976,11 @@ input[type="radio"]:checked { border-color: var(--y); background: radial-gradien
 .rm-sent li.is-ok .rm-res { color: var(--go); }
 .rm-sent li.is-fail .rm-res { color: #FF8A80; }
 .rm-sent:empty::after { content: "—"; color: var(--ink-faint); }
+
+/* ---------- Edicions (1.12.4): LarrysPiVideoOSC grava; el Player només té Revisió, Marques, Render i Desar ---------- */
+html:not([data-edition="player"]) .player-only { display: none !important; }
+html[data-edition="player"] .recorder-only { display: none !important; }
+.brand-ed { color: var(--y); }
+.ext-tc-info { margin-top: 10px; }
+.ext-tc-info[data-state="yes"] { color: var(--ink); }
+.ext-tc-info[data-state="no"] { color: var(--ink-dim); }

@@ -39,8 +39,8 @@
   <div class="brand">
     <img class="brand-logo" src="icons/logo.png" alt="Larry's Pi" width="50" height="64">
     <div class="brand-text">
-      <div class="brand-title">LARRYS<span class="y">PI</span>VIDEOOSC <span class="brand-ver" id="appVersion"></span></div>
-      <div class="brand-sub" data-i18n="brand.sub">VÍDEO · OSC · MA3 · QLAB</div>
+      <div class="brand-title">LARRYS<span class="y">PI</span>VIDEOOSC<span class="brand-ed player-only"> PLAYER</span> <span class="brand-ver" id="appVersion"></span></div>
+      <div class="brand-sub" data-i18n="brand.sub" data-i18n-player="pl.brandSub">VÍDEO · OSC · MA3 · QLAB</div>
     </div>
   </div>
   <div class="top-actions">
@@ -48,7 +48,7 @@
       <button type="button" data-lang="ca" aria-pressed="true">CA</button>
       <button type="button" data-lang="es" aria-pressed="false">ES</button>
     </div>
-    <button class="link-status" id="linkStatus" data-state="off" type="button">
+    <button class="link-status recorder-only" id="linkStatus" data-state="off" type="button">
       <span class="led" aria-hidden="true"></span><span class="ls-long" id="linkStatusText">Pont desconnectat</span><span class="ls-short" aria-hidden="true">OSC</span>
     </button>
   </div>
@@ -57,17 +57,17 @@
 <div class="tabs-bar">
   <div class="hazard" aria-hidden="true"></div>
   <nav class="tabs" role="tablist" aria-label="Seccions" data-i18n-aria="nav.label">
-    <button role="tab" id="t-grabar" data-tab="grabar" aria-controls="tab-grabar" aria-selected="true" data-i18n="tab.grabar">Gravar</button>
+    <button class="recorder-only" role="tab" id="t-grabar" data-tab="grabar" aria-controls="tab-grabar" aria-selected="true" data-i18n="tab.grabar">Gravar</button>
     <button role="tab" id="t-revision" data-tab="revision" aria-controls="tab-revision" aria-selected="false" data-i18n="tab.revision">Revisió</button>
-    <button role="tab" id="t-camara" data-tab="camara" aria-controls="tab-camara" aria-selected="false" data-i18n="tab.camara">Càmera</button>
-    <button role="tab" id="t-audio" data-tab="audio" aria-controls="tab-audio" aria-selected="false" data-i18n="tab.audio">Àudio</button>
-    <button role="tab" id="t-osc" data-tab="osc" aria-controls="tab-osc" aria-selected="false" data-i18n="tab.osc">OSC</button>
+    <button class="recorder-only" role="tab" id="t-camara" data-tab="camara" aria-controls="tab-camara" aria-selected="false" data-i18n="tab.camara">Càmera</button>
+    <button class="recorder-only" role="tab" id="t-audio" data-tab="audio" aria-controls="tab-audio" aria-selected="false" data-i18n="tab.audio">Àudio</button>
+    <button class="recorder-only" role="tab" id="t-osc" data-tab="osc" aria-controls="tab-osc" aria-selected="false" data-i18n="tab.osc">OSC</button>
     <button role="tab" id="t-marcas" data-tab="marcas" aria-controls="tab-marcas" aria-selected="false" data-i18n="tab.marcas">Marques</button>
-    <button role="tab" id="t-timecode" data-tab="timecode" aria-controls="tab-timecode" aria-selected="false" data-i18n="tab.timecode">Timecode</button>
-    <button role="tab" id="t-calidad" data-tab="calidad" aria-controls="tab-calidad" aria-selected="false" data-i18n="tab.calidad">Qualitat</button>
+    <button class="recorder-only" role="tab" id="t-timecode" data-tab="timecode" aria-controls="tab-timecode" aria-selected="false" data-i18n="tab.timecode">Timecode</button>
+    <button class="recorder-only" role="tab" id="t-calidad" data-tab="calidad" aria-controls="tab-calidad" aria-selected="false" data-i18n="tab.calidad">Qualitat</button>
     <button role="tab" id="t-render" data-tab="render" aria-controls="tab-render" aria-selected="false" data-i18n="tab.render">Render</button>
     <button role="tab" id="t-desar" data-tab="desar" aria-controls="tab-desar" aria-selected="false" data-i18n="tab.desar">Desar</button>
-    <button role="tab" id="t-drivers" data-tab="drivers" aria-controls="tab-drivers" aria-selected="false" data-i18n="tab.drivers">Drivers</button>
+    <button class="recorder-only" role="tab" id="t-drivers" data-tab="drivers" aria-controls="tab-drivers" aria-selected="false" data-i18n="tab.drivers">Drivers</button>
   </nav>
 </div>
 </div>
@@ -134,7 +134,7 @@
 <section id="tab-revision" class="panel" role="tabpanel" aria-labelledby="t-revision" hidden>
   <div class="review-empty" id="reviewEmpty">
     <h1 data-i18n="rev.emptyTitle">Encara no hi ha preses</h1>
-    <p data-i18n="rev.emptyText"></p>
+    <p data-i18n="rev.emptyText" data-i18n-player="pl.emptyText"></p>
     <button class="btn" id="btnImportEmpty" type="button" data-i18n="rev.importBoth">Importa vídeo i registre</button>
   </div>
   <div class="review" id="review" hidden>
@@ -388,7 +388,7 @@
 <!-- ============================== MARQUES ============================== -->
 <section id="tab-marcas" class="panel settings" role="tabpanel" aria-labelledby="t-marcas" hidden>
   <h1 data-i18n="tab.marcas">Marques</h1>
-  <section class="notes-card" id="notesCard" aria-labelledby="notesTitle">
+  <section class="notes-card recorder-only" id="notesCard" aria-labelledby="notesTitle">
     <div class="notes-head">
       <h2 id="notesTitle" data-i18n="notes.title">Notes</h2>
       <span class="notes-rec" id="notesRec" role="status" hidden></span>
@@ -406,7 +406,7 @@
     <p class="help" data-i18n="notes.help"></p>
   </section>
 
-  <fieldset class="group" id="remoteGroup">
+  <fieldset class="group recorder-only" id="remoteGroup">
     <legend data-i18n="rm.title">Mando remoto</legend>
     <p class="help" data-i18n="rm.help"></p>
     <label class="check"><input type="checkbox" id="remoteOn" data-bind="remote.on"><span data-i18n="rm.enable"></span></label>
@@ -423,6 +423,15 @@
         </div>
       </div>
     </div>
+  </fieldset>
+
+  <fieldset class="group player-only" id="extTcGroup">
+    <legend data-i18n="r.extTc">Timecode extern</legend>
+    <div class="grid-2 grid-pairs">
+      <label class="check"><input type="checkbox" data-bind="overlay.extTc"><span data-i18n="tc.showMark"></span></label>
+      <select class="input" data-bind="overlay.extTcPosition" data-options="positions" data-i18n-aria="tc.markPos"></select>
+    </div>
+    <p class="help ext-tc-info" id="extTcInfo" role="status" data-state="none"></p>
   </fieldset>
 
   <fieldset class="group" id="marksGroup">
@@ -444,7 +453,13 @@
       <input type="range" min="0" max="12" step="0.5" data-bind="overlay.margin" data-type="number"></label>
   </fieldset>
 
-  <fieldset class="group" id="logGroup">
+  <fieldset class="group player-only" id="tagsGroup">
+    <legend data-i18n="pl.tagsTitle">Etiquetes de les notes</legend>
+    <p class="help" data-i18n="pl.tagsHelp"></p>
+    <div class="row"><button class="btn" id="btnPlayerTags" type="button"><svg aria-hidden="true"><use href="#i-tag"/></svg><span data-i18n="notes.tagsBtn">Etiquetes</span></button></div>
+  </fieldset>
+
+  <fieldset class="group recorder-only" id="logGroup">
     <legend data-i18n="osc.log">Registre</legend>
     <label class="check"><input type="checkbox" data-bind="osc.keepUnmatched"><span data-i18n="osc.keepUnmatched"></span></label>
     <label class="check"><input type="checkbox" data-bind="osc.logDuringPause"><span data-i18n="osc.logPause"></span></label>
@@ -603,7 +618,7 @@
       <label class="check"><input type="checkbox" data-bind="overlay.clock"><span data-i18n="osc.clock">Hora real</span></label>
       <label class="check"><input type="checkbox" data-bind="overlay.title"><span data-i18n="osc.title">Nom del projecte</span></label>
     </div>
-    <p class="help" data-i18n="r.marksHelp"></p>
+    <p class="help" data-i18n="r.marksHelp" data-i18n-player="pl.marksHelp"></p>
     <div class="render-notes" id="renderNotesBox" hidden>
       <p class="sub-legend" data-i18n="r.noteTags">Notes que surten al render</p>
       <div id="renderNoteTags" class="check-grid"></div>
@@ -631,7 +646,7 @@
 <!-- ============================== DESAR ============================== -->
 <section id="tab-desar" class="panel settings" role="tabpanel" aria-labelledby="t-desar" hidden>
   <h1 data-i18n="save.h1">Desar i compartir</h1>
-  <p class="lead" data-i18n="save.lead"></p>
+  <p class="lead" data-i18n="save.lead" data-i18n-player="pl.saveLead"></p>
   <fieldset class="group">
     <legend data-i18n="save.where">Destinacions</legend>
     <div class="dest-list" id="saveDests"></div>
@@ -641,10 +656,10 @@
   <fieldset class="group">
     <legend data-i18n="save.auto">Desar automàticament</legend>
     <div class="grid-2">
-      <label class="field"><span data-i18n="save.autoTake">Cada presa, en acabar de gravar</span><select class="input" id="saveAutoTake"></select></label>
+      <label class="field recorder-only"><span data-i18n="save.autoTake">Cada presa, en acabar de gravar</span><select class="input" id="saveAutoTake"></select></label>
       <label class="field"><span data-i18n="save.autoRender">Cada render, en acabar</span><select class="input" id="saveAutoRender"></select></label>
     </div>
-    <p class="help" data-i18n="save.autoHelp"></p>
+    <p class="help" data-i18n="save.autoHelp" data-i18n-player="pl.autoHelp"></p>
   </fieldset>
   <fieldset class="group">
     <legend data-i18n="save.transfers">Enviaments</legend>
@@ -696,7 +711,7 @@
 <dialog class="dialog" id="importDialog">
   <form method="dialog">
     <h2 data-i18n="import.title">Importa vídeo i registre</h2>
-    <p class="help" data-i18n="import.help"></p>
+    <p class="help" data-i18n="import.help" data-i18n-player="pl.importHelp"></p>
     <label class="field"><span data-i18n="import.video">Vídeo</span><input type="file" id="importVideo" accept="video/*"></label>
     <label class="field"><span data-i18n="import.json">Registre (.json, opcional)</span><input type="file" id="importJson" accept=".json,application/json"></label>
     <div class="dialog-actions">

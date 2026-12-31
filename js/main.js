@@ -16,13 +16,14 @@ import * as X from './exporters.js';
 import { isNative } from './native.js';
 import { Timecode } from './timecode.js';
 import { Saver } from './save.js';
-import { NoteTaker, isNote, noteTags, tagMap, overlayHooks, relocalizeTagsDialog } from './notes.js';
+import { NoteTaker, isNote, noteTags, tagMap, overlayHooks, relocalizeTagsDialog, openTagsDialog } from './notes.js';
 import { fmtFrames, rateLabel } from './tcmath.js';
 import { filterVerdict, ma3Text, KINDS, INCLUDE_EXAMPLES, filterActive, shadowedBy, setSeqBases } from './filters.js';
 import { RemoteSession } from './session.js';
 import { APP_VERSION } from './version.js';
 import { AppUpdater } from './update.js';
 import { Drivers } from './drivers.js';
+import { IS_PLAYER, PLAYER_TABS } from './edition.js';
 
 const osc = new OscClient();
 const saver = new Saver(osc);
@@ -35,7 +36,9 @@ let notesUi = null; // notes de direcció (pestanya Marques des de la 1.12.4; ab
 let remote = null; // mando remoto (1.10)
 let updater = null; // avís de versió nova de l'APK (1.12.1)
 let drivers = null; // pestanya «Drivers» (1.12.2)
-let currentTab = 'grabar';
+// El Player (LarrysPiVideoOSC Player) només té Revisió, Marques, Render i Desar, i s'obre a Revisió
+const HOME_TAB = IS_PLAYER ? 'revision' : 'grabar';
+let currentTab = HOME_TAB;
 let cameraOn = false;
 let wakeLock = null;
 let rendering = null; // AbortController del render en curso
@@ -52,7 +55,10 @@ let gameReady = null;
 
 /* =============================== Pestañas =============================== */
 function showTab(name, updateHash = true) {
-  if (!$(`#tab-${name}`)) name = 'grabar';
+  const asked = name;
+  if (!$(`#tab-${name}`) || (IS_PLAYER && !PLAYER_TABS.includes(name))) name = HOME_TAB;
+  // Al Player, una adreça d'una pestanya que no té (#grabar…) es corregeix
+  if (IS_PLAYER && asked && asked !== name) updateHash = true;
   currentTab = name;
   $$('.tabs [role="tab"]').forEach((b) => {
     const on = b.dataset.tab === name;
@@ -1160,12 +1166,13 @@ function relocalize() {
   updateLinkUi();
   updateRecUi();
   updateCameraUi();
-  refreshDevices();
+  if (!IS_PLAYER) refreshDevices();
   refreshQualityTab();
   refreshRenderTab();
   updateOfflineUi();
   renderTcTab();
   if (currentTab === 'timecode') refreshTcDevices();
+  if (IS_PLAYER) updateExtTcInfo();
   lastExt = '';
   lastNow = '';
   setStageHint(stageHint);
@@ -1388,7 +1395,7 @@ function wire() {
   document.addEventListener('keydown', (e) => {
     if (e.metaKey || e.ctrlKey || e.altKey) return;
     if (e.target.closest('input, textarea, select, button, a, [contenteditable], dialog')) return;
-    if (currentTab === 'grabar' || currentTab === 'marcas') {
+    if (!IS_PLAYER && (currentTab === 'grabar' || currentTab === 'marcas')) {
       const k = e.key.toLowerCase();
       if (k === 'r') { startRecording(); e.preventDefault(); }
       else if (k === 'p' || e.key === ' ') { if (recorder.state === 'paused') recorder.resume(); else if (recorder.state === 'recording') recorder.pause(); e.preventDefault(); }
@@ -1491,6 +1498,28 @@ async function maybeStartCamera() {
   updateRecUi();
 }
 
+/* =============================== Player =============================== */
+/** Marques del Player: les etiquetes de les notes i si la presa oberta té timecode extern gravat */
+function wirePlayer() {
+  $('#btnPlayerTags').addEventListener('click', () => openTagsDialog());
+  // A l'APK del Player, «Actualitzacions de l'app» va a Desar (no hi ha pestanya Drivers)
+  $('#tab-desar').append($('#updateGroup'));
+  review.addEventListener('take', updateExtTcInfo);
+  store.on('overlay.extTc', updateExtTcInfo);
+  updateExtTcInfo();
+}
+
+function updateExtTcInfo() {
+  const box = $('#extTcInfo');
+  const take = review && review.take;
+  const track = take && take.tc && Array.isArray(take.tc.track) ? take.tc.track : null;
+  const first = track && track.find((p) => p[1] !== null);
+  if (!take) { box.dataset.state = 'none'; box.textContent = t('pl.tcNone'); return; }
+  if (!first) { box.dataset.state = 'no'; box.textContent = t('pl.tcNo', { name: take.name }); return; }
+  box.dataset.state = 'yes';
+  box.textContent = t(store.get('overlay.extTc') ? 'pl.tcYes' : 'pl.tcYesOff', { name: take.name, tag: X.extTcTag(take, first[0]), tc: X.extTcText(take, first[0]) });
+}
+
 /** Alçada de la capçalera fixa, per enganxar el vídeo de Revisió just a sota */
 function trackHeadHeight() {
   const head = $('.app-head');
@@ -1524,8 +1553,9 @@ async function init() {
   drivers.bind();
   review.addEventListener('takes', () => { if (currentTab === 'render') refreshRenderTab(); });
   wire();
-  await osc.detectBridgeOrigin();
-  showTab(location.hash.slice(1) || 'grabar', false);
+  if (IS_PLAYER) wirePlayer();
+  else await osc.detectBridgeOrigin();
+  showTab(location.hash.slice(1) || HOME_TAB, false);
   refreshQualityTab();
   updateLinkUi();
   updateRecUi();
@@ -1538,16 +1568,19 @@ async function init() {
     a.hidden = false;
     setStageHint(() => t('hint.inFrame'));
   }
-  if (store.get('osc.demo')) osc.startDemo();
   setupOffline();
   setupHiddenGame();
-  maybeAutoConnect();
-  timecode.apply();
-  renderTcTab();
-  maybeStartCamera();
-  updater.start();
+  if (!IS_PLAYER) {
+    // El Player no grava: ni pont OSC, ni timecode en directe, ni càmera
+    if (store.get('osc.demo')) osc.startDemo();
+    maybeAutoConnect();
+    timecode.apply();
+    renderTcTab();
+    maybeStartCamera();
+  }
+  updater.start(); // només a l'APK (també la del Player)
   review.refresh();
-  requestAnimationFrame(liveLoop);
+  if (!IS_PLAYER) requestAnimationFrame(liveLoop);
   // Para pruebas y depuración desde la consola
   window.larryspi = { store, osc, media, recorder, review, storage, timecode, saver, notes: notesUi, liveModel, remote, updater, drivers };
 }

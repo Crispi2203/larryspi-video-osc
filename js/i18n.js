@@ -9,6 +9,19 @@ try { const saved = localStorage.getItem(KEY); if (LANGS.includes(saved)) lang =
 const S = {
   // Capçalera i pestanyes
   'brand.sub': ['VÍDEO · OSC · MA3 · QLAB', 'VÍDEO · OSC · MA3 · QLAB'],
+  // ---------- LarrysPiVideoOSC Player: textos propis (data-i18n-player) ----------
+  'pl.brandSub': ['REVISIÓ · NOTES · RENDER', 'REVISIÓN · NOTAS · RENDER'],
+  'pl.emptyText': ["Obre una presa gravada amb LarrysPiVideoOSC: importa'n el vídeo i el projecte (.json).", 'Abre una toma grabada con LarrysPiVideoOSC: importa su vídeo y su proyecto (.json).'],
+  'pl.importHelp': ["Tria el vídeo de la presa i el projecte .json que vas exportar a LarrysPiVideoOSC (Revisió › Exporta el registre › Projecte). Sense el .json, s'obre només el vídeo.", 'Elige el vídeo de la toma y el proyecto .json que exportaste en LarrysPiVideoOSC (Revisión › Exportar registro › Proyecto). Sin el .json, se abre solo el vídeo.'],
+  'pl.marksHelp': ["El timecode, l'hora, el nom i la mida de les marques s'ajusten a Marques; el color i el lloc de cada font són els de la gravació.", 'El timecode, la hora, el nombre y el tamaño de las marcas se ajustan en Marcas; el color y el sitio de cada fuente son los de la grabación.'],
+  'pl.saveLead': ['Tria on van els vídeos de les preses i dels renders: aquest dispositiu, una carpeta o memòria USB o el núvol.', 'Elige dónde van los vídeos de las tomas y de los renders: este dispositivo, una carpeta o memoria USB o la nube.'],
+  'pl.autoHelp': ["La còpia s'envia sola quan acaba el render. Els enviaments al núvol poden trigar: deixa l'app oberta fins que acabin. Google Drive demana tornar a entrar cada hora.", 'La copia se envía sola al terminar el render. Los envíos a la nube pueden tardar: deja la app abierta hasta que terminen. Google Drive pide volver a entrar cada hora.'],
+  'pl.tagsTitle': ['Etiquetes de les notes', 'Etiquetas de las notas'],
+  'pl.tagsHelp': ["Nom, color, lloc a la imatge i segons en pantalla de cada etiqueta. En importar un projecte, es fan servir les seves. Les notes noves s'afegeixen a Revisió (tecla A).", 'Nombre, color, sitio en la imagen y segundos en pantalla de cada etiqueta. Al importar un proyecto se usan las suyas. Las notas nuevas se añaden en Revisión (tecla A).'],
+  'pl.tcNone': ['Obre una presa a Revisió per saber si té timecode extern gravat.', 'Abre una toma en Revisión para saber si tiene timecode externo grabado.'],
+  'pl.tcYes': ['«{name}» té timecode extern gravat ({tag}, comença a {tc}): es veu a Revisió i surt al render.', '«{name}» tiene timecode externo grabado ({tag}, empieza en {tc}): se ve en Revisión y sale en el render.'],
+  'pl.tcYesOff': ["«{name}» té timecode extern gravat ({tag}, comença a {tc}). Marca la casella per veure'l.", '«{name}» tiene timecode externo grabado ({tag}, empieza en {tc}). Marca la casilla para verlo.'],
+  'pl.tcNo': ['«{name}» no té timecode extern gravat: aquesta marca no hi surt.', '«{name}» no tiene timecode externo grabado: esta marca no sale.'],
   'lang.group': ['Idioma', 'Idioma'],
   'nav.label': ['Seccions', 'Secciones'],
   'tab.grabar': ['Gravar', 'Grabar'],
@@ -976,7 +989,9 @@ export function tn(key, n, params = {}) {
 export function applyI18n(root = document) {
   document.documentElement.lang = lang;
   const nativeApp = document.documentElement.classList.contains('native');
-  root.querySelectorAll('[data-i18n]').forEach((el) => { el.textContent = t((nativeApp && el.dataset.i18nNative) || el.dataset.i18n); });
+  // El Player (LarrysPiVideoOSC Player) té textos propis on l'app que grava parla de gravar, del pont o d'altres pestanyes
+  const player = document.documentElement.dataset.edition === 'player';
+  root.querySelectorAll('[data-i18n]').forEach((el) => { el.textContent = t((player && el.dataset.i18nPlayer) || (nativeApp && el.dataset.i18nNative) || el.dataset.i18n); });
   root.querySelectorAll('[data-i18n-ph]').forEach((el) => el.setAttribute('placeholder', t(el.dataset.i18nPh)));
   root.querySelectorAll('[data-i18n-aria]').forEach((el) => el.setAttribute('aria-label', t(el.dataset.i18nAria)));
   root.querySelectorAll('[data-i18n-title]').forEach((el) => el.setAttribute('title', t(el.dataset.i18nTitle)));

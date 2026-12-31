@@ -19,19 +19,23 @@ import java.io.IOException;
  * dades (preses, notes, configuració) es conserven. Les respostes van a window.__lpUpdate.&lt;funció&gt;(json).
  */
 final class Updater {
-    static final String RELEASE = "https://github.com/Crispi2203/larryspi-video-osc/releases/download/apk/";
-    static final String INFO_URL = RELEASE + "apk-version.json";
+    static final String RELEASES = "https://github.com/Crispi2203/larryspi-video-osc/releases/download/";
     static final String DIR = "updates";
     static final String APK_MIME = "application/vnd.android.package-archive";
 
     private final Activity activity;
     private final WebView web;
+    /** On es publica aquesta app: el Player (com.larryspi.videoosc.player) té la seva pròpia release, «apk-player» */
+    private final String release;
+    private final String infoUrl;
     private volatile boolean busy = false;
     private volatile File ready;
 
     Updater(Activity activity, WebView web) {
         this.activity = activity;
         this.web = web;
+        this.release = RELEASES + (activity.getPackageName().endsWith(".player") ? "apk-player/" : "apk/");
+        this.infoUrl = release + "apk-version.json";
         // Les APK d'abans ja no serveixen (si s'ha actualitzat, és la que hi ha instal·lada)
         new Thread(() -> {
             File[] old = dir().listFiles();
@@ -81,7 +85,7 @@ final class Updater {
         new Thread(() -> {
             String out;
             try {
-                String raw = UpdateFetch.text(INFO_URL + "?t=" + System.currentTimeMillis(), agent(), 64 * 1024);
+                String raw = UpdateFetch.text(infoUrl + "?t=" + System.currentTimeMillis(), agent(), 64 * 1024);
                 out = "{\"ok\":true,\"info\":" + new JSONObject(raw) + "}";
             } catch (Exception e) {
                 out = "{\"ok\":false,\"error\":" + MainActivity.jsString(UpdateFetch.reason(e)) + "}";
@@ -92,7 +96,7 @@ final class Updater {
 
     /** Baixa l'APK nova i la comprova → progress({got, total}) i downloaded({ok, error}) */
     boolean download(final String url, final String sha256, final long code) {
-        if (busy || url == null || !url.startsWith(RELEASE)) return false;
+        if (busy || url == null || !url.startsWith(release)) return false;
         busy = true;
         ready = null;
         new Thread(() -> {

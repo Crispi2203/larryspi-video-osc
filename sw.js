@@ -22,6 +22,7 @@ const FILES = [
   './js/notes.js',
   './js/filters.js',
   './js/version.js',
+  './js/edition.js',
   './js/session.js',
   './js/remote.js',
   './js/qr.js',

@@ -1,7 +1,9 @@
 // Almacenamiento local de tomas (IndexedDB): vídeo por trozos + órdenes OSC.
 // Si la página se recarga o el móvil se queda sin batería, lo grabado sigue aquí.
+import { IS_PLAYER } from './edition.js';
 
-const DB_NAME = 'larryspi-videoosc';
+// El Player guarda les seves preses a part (les obre important el vídeo i el registre)
+const DB_NAME = IS_PLAYER ? 'larryspi-videoosc-player' : 'larryspi-videoosc';
 const DB_VERSION = 1;
 let dbPromise = null;
 let memoryOnly = false;
