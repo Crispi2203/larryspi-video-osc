@@ -80,13 +80,16 @@ jobs:
           if [ -z "$KEYSTORE_PASSWORD" ]; then
             echo "::warning::Falta el secret ANDROID_KEYSTORE_PASSWORD: l'APK es signa amb una clau de proves."
           fi
+          export VERSION_NAME=$(sed -n "s/.*APP_VERSION = '\([^']*\)'.*/\1/p" js/version.js)
           gradle -p _android assembleRelease --no-daemon --stacktrace
           cp _android/app/build/outputs/apk/release/app-release.apk LarrysPiVideoOSC-Player.apk
           # Comprovació: identificador, nom i permisos de l'APK feta
           AAPT=$(ls "$ANDROID_HOME"/build-tools/*/aapt2 2>/dev/null | sort -V | tail -1)
           if [ -n "$AAPT" ]; then
-            "$AAPT" dump badging LarrysPiVideoOSC-Player.apk | grep -E "^package:|application-label:|uses-permission" | tee badging.txt
+            "$AAPT" dump badging LarrysPiVideoOSC-Player.apk | grep -E "^package:|^application:|uses-permission" | tee badging.txt
             grep -q "name='com.larryspi.videoosc.player'" badging.txt
+            grep -q "versionName='$VERSION_NAME'" badging.txt
+            grep -q "label='OSC Player'" badging.txt
             if grep -q "CAMERA\|RECORD_AUDIO" badging.txt; then echo "::error::L'APK del Player demana càmera o micròfon"; exit 1; fi
           fi
 
