@@ -4,7 +4,8 @@ import {
   promptDialog, fmtBytes, fmtDate, debounce, clamp, uid, extForMime, contrastText, progressToast,
 } from './util.js';
 import { Thumbs, thumbKey, thumbTime } from './thumbs.js';
-import { store, effectiveSources, effectiveTags, tagName, NO_TAG } from './store.js';
+import { store, effectiveSources, effectiveTags, tagName, NO_TAG, MAX_TAGS } from './store.js';
+import { IS_PLAYER } from './edition.js';
 import { NOTE_SOURCE, isNote, noteText, noteTags, noteLine, noteShown, tagMap, overlayHooks } from './notes.js';
 import { ma3Text } from './filters.js';
 import { storage } from './storage.js';
@@ -115,6 +116,22 @@ export function parseClock(text, fps = 30) {
   return n.reduce((acc, x) => acc * 60 + x, 0);
 }
 
+/** Player: les etiquetes d'un projecte importat (nom, color, lloc i segons) i el lloc i els segons generals de les notes
+ *  passen als ajustos. Així es veuen com es van gravar i es poden canviar a Marques › Etiquetes. */
+function adoptProject(meta) {
+  const cur = (store.get('notes.tags') || []).map((g) => ({ ...g }));
+  for (const g of Array.isArray(meta.tags) ? meta.tags : []) {
+    if (!g || !g.id) continue;
+    const i = cur.findIndex((x) => x.id === g.id);
+    if (i >= 0) cur[i] = { ...cur[i], ...g };
+    else if (cur.length < MAX_TAGS) cur.push({ ...g });
+  }
+  store.set('notes.tags', cur);
+  const ns = (Array.isArray(meta.sources) ? meta.sources : []).find((s) => s && s.id === NOTE_SOURCE);
+  if (ns && typeof ns.position === 'string') store.set('notes.position', ns.position);
+  if (ns && Number(ns.duration) > 0) store.set('notes.duration', Number(ns.duration));
+}
+
 export class Review extends EventTarget {
   constructor() {
     super();
@@ -174,7 +191,7 @@ export class Review extends EventTarget {
     this.usable = usable;
     this.renderTakeOptions();
     this.emit('takes', usable);
-    if (!usable.length) { this.take = null; return; }
+    if (!usable.length) { this.take = null; this.emit('take', null); return; }
     const id = selectId && usable.some((t) => t.id === selectId) ? selectId
       : this.take && usable.some((t) => t.id === this.take.id) ? this.take.id : usable[0].id;
     $('#takeSelect').value = id;
@@ -234,6 +251,7 @@ export class Review extends EventTarget {
     this.renderMeta();
     this.rebuild();
     await this.loadVideo();
+    this.emit('take', take);
   }
 
   refreshSources() {
@@ -1178,6 +1196,7 @@ export class Review extends EventTarget {
       startedAtWall: mt.startedAtWall || null,
       tc: mt.tc && Array.isArray(mt.tc.track) ? mt.tc : null,
     };
+    if (IS_PLAYER && meta) adoptProject(meta);
     await storage.saveTake(take);
     await storage.putBlob(take.id, 'clean', videoFile);
     await this.refresh(take.id);

@@ -17,7 +17,8 @@ android {
         minSdk 29
         targetSdk 35
         versionCode buildNumber
-        versionName "1.12.${buildNumber}"
+        // Versió que es veu a Android: la de l'app web (js/version.js), si la passa GitHub Actions
+        versionName(System.getenv('VERSION_NAME') ?: "1.12.${buildNumber}")
     }
 
     signingConfigs {

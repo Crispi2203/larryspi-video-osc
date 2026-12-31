@@ -47,6 +47,7 @@ jobs:
           if [ -z "$KEYSTORE_PASSWORD" ]; then
             echo "::warning::Falta el secret ANDROID_KEYSTORE_PASSWORD: l'APK es signa amb una clau de proves i no s'actualitzarà per sobre de la versió anterior."
           fi
+          export VERSION_NAME=$(sed -n "s/.*APP_VERSION = '\([^']*\)'.*/\1/p" js/version.js)
           gradle -p _android assembleRelease --no-daemon --stacktrace
           cp _android/app/build/outputs/apk/release/app-release.apk LarrysPiVideoOSC.apk
 

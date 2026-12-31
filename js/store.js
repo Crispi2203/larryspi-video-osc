@@ -2,8 +2,10 @@
 import { uid, contrastText } from './util.js';
 import { t } from './i18n.js';
 import { defaultFilter, inferKind } from './filters.js';
+import { IS_PLAYER } from './edition.js';
 
-const KEY = 'larryspi-videoosc-settings-v1';
+// El Player desa els seus ajustos a part, per si mai comparteix origen amb l'app que grava
+const KEY = IS_PLAYER ? 'larryspi-videoosc-player-settings-v1' : 'larryspi-videoosc-settings-v1';
 
 export const POSITION_KEYS = ['top-left', 'top-center', 'top-right', 'middle-left', 'middle-right', 'bottom-left', 'bottom-center', 'bottom-right'];
 
@@ -61,7 +63,11 @@ export function notesSource() {
 export function effectiveSources(take, current) {
   const cur = new Map((current || []).map((s) => [s.id, s]));
   const out = [];
-  for (const s of (take && take.sources) || []) out.push({ ...s, ...(cur.get(s.id) || {}), enabled: true });
+  // Les fonts fixes (manual, remot i notes) s'afegeixen al final: un projecte importat ja les porta i sortirien dues vegades
+  const builtin = new Set([MANUAL_SOURCE.id, REMOTE_SOURCE.id, NOTES_SOURCE.id]);
+  for (const s of (take && take.sources) || []) {
+    if (!builtin.has(s.id)) out.push({ ...s, ...(cur.get(s.id) || {}), enabled: true });
+  }
   for (const s of cur.values()) if (!out.some((x) => x.id === s.id)) out.push({ ...s, enabled: true });
   out.push({ ...MANUAL_SOURCE });
   out.push(remoteSource());
@@ -141,7 +147,8 @@ export function defaults() {
       host: '', httpPort: 8080, httpsPort: 8443, protocol: 'auto', autoConnect: true,
       keepUnmatched: true, logDuringPause: true, ignore: '', demo: false, lastOk: false,
     },
-    sources: [newSource('ma3'), newSource('qlab')],
+    // El Player no rep OSC: cada presa porta les seves fonts (color i lloc de la gravació)
+    sources: IS_PLAYER ? [] : [newSource('ma3'), newSource('qlab')],
     overlay: {
       timecode: true, tcPosition: 'bottom-right', clock: false, clockPosition: 'bottom-right', title: false, titlePosition: 'bottom-left',
       extTc: true, extTcPosition: 'bottom-center', font: 'condensed', scale: 1, margin: 3,

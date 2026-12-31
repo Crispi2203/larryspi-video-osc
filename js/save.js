@@ -6,6 +6,7 @@ import { store } from './store.js';
 import { isNative, native, nativeSave } from './native.js';
 import { dropbox, drive, clouds, cloudAllowed, CloudError, request } from './cloud.js';
 import * as config from './config.js';
+import { IS_PLAYER } from './edition.js';
 
 const CHUNK = 4 * 1024 * 1024;
 const AUTO_DESTS = ['device', 'folder', 'bridge', 'gdrive', 'dropbox'];
@@ -202,7 +203,8 @@ export class Saver extends EventTarget {
     else list.push({ id: 'folder', detail: t('save.folder.unsupported'), ready: false, unavailable: true });
     const b = bridgeTarget(this.osc);
     if (b && !b.disabled) list.push({ id: 'bridge', detail: t('save.bridge.is', { host: b.host, dir: b.dir }), ready: true });
-    else if (!isNative) list.push({ id: 'bridge', detail: t(b && b.disabled ? 'save.bridge.disabled' : 'save.bridge.off'), ready: false, unavailable: true });
+    // El Player no es connecta al pont: no cal dir que està desconnectat
+    else if (!isNative && !IS_PLAYER) list.push({ id: 'bridge', detail: t(b && b.disabled ? 'save.bridge.disabled' : 'save.bridge.off'), ready: false, unavailable: true });
     for (const c of clouds) {
       if (!c.configured) continue;
       list.push({ id: c.id, detail: c.connected ? (c.account ? t('save.cloud.as', { name: c.account }) : t('save.cloud.connected')) : t('save.cloud.notConnected'), ready: c.connected, needsSetup: !c.connected, cloud: c });

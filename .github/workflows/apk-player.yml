@@ -1,0 +1,119 @@
+# Compila l'APK de LarrysPiVideoOSC Player: el Player (només Revisió, Marques, Render i Desar) dins de la mateixa app
+# d'Android, amb un altre identificador (com.larryspi.videoosc.player), sense permís de càmera ni de micròfon i amb la
+# seva icona. Es publica a la release «apk-player» d'aquest repositori, amb el seu apk-version.json per a les actualitzacions.
+# Aquest fitxer va a: .github/workflows/apk-player.yml
+name: APK Android Player
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    paths:
+      - '_player/**'
+      - '_android/**'
+      - 'js/**'
+      - 'index.html'
+      - '.github/workflows/apk-player.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: apk-player-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Descarregar el repositori
+        uses: actions/checkout@v4
+
+      - name: Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.10.2'
+
+      - name: Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Generar el Player i posar-lo dins de l'APK
+        run: |
+          node _player/build-player.mjs --app . --out "$RUNNER_TEMP/player"
+          grep -q 'data-edition="player"' "$RUNNER_TEMP/player/index.html"
+          rm -rf _android/app/src/main/assets/www
+          mkdir -p _android/app/src/main/assets/www
+          cd "$RUNNER_TEMP/player"
+          cp -r index.html manifest.webmanifest css js icons "$GITHUB_WORKSPACE/_android/app/src/main/assets/www/"
+
+      - name: Adaptar l'app d'Android al Player
+        run: |
+          set -e
+          M=_android/app/src/main/AndroidManifest.xml
+          # Un altre identificador: les dues apps es poden tenir instal·lades alhora (i cadascuna s'actualitza sola)
+          sed -i "s/applicationId 'com.larryspi.videoosc'/applicationId 'com.larryspi.videoosc.player'/" _android/app/build.gradle
+          grep -q "applicationId 'com.larryspi.videoosc.player'" _android/app/build.gradle
+          sed -i 's#<string name="app_name">VideoOSC</string>#<string name="app_name">OSC Player</string>#' _android/app/src/main/res/values/strings.xml
+          grep -q 'OSC Player' _android/app/src/main/res/values/strings.xml
+          # El Player no grava: sense càmera ni micròfon
+          sed -i '/android.permission.CAMERA"/d; /android.permission.RECORD_AUDIO"/d; /android.permission.MODIFY_AUDIO_SETTINGS"/d; /android.hardware.camera"/d; /android.hardware.microphone"/d' "$M"
+          if grep -q 'CAMERA\|RECORD_AUDIO' "$M"; then echo "::error::El manifest encara demana càmera o micròfon"; exit 1; fi
+          # Icona: el botó de reproduir en lloc del de gravar
+          cp -r _player/android/res/. _android/app/src/main/res/
+          grep -n 'uses-permission' "$M"
+
+      - name: Compilar
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          VERSION_CODE: ${{ github.run_number }}
+        run: |
+          if [ -z "$KEYSTORE_PASSWORD" ]; then
+            echo "::warning::Falta el secret ANDROID_KEYSTORE_PASSWORD: l'APK es signa amb una clau de proves."
+          fi
+          export VERSION_NAME=$(sed -n "s/.*APP_VERSION = '\([^']*\)'.*/\1/p" js/version.js)
+          gradle -p _android assembleRelease --no-daemon --stacktrace
+          cp _android/app/build/outputs/apk/release/app-release.apk LarrysPiVideoOSC-Player.apk
+          # Comprovació: identificador, nom i permisos de l'APK feta
+          AAPT=$(ls "$ANDROID_HOME"/build-tools/*/aapt2 2>/dev/null | sort -V | tail -1)
+          if [ -n "$AAPT" ]; then
+            "$AAPT" dump badging LarrysPiVideoOSC-Player.apk | grep -E "^package:|^application:|uses-permission" | tee badging.txt
+            grep -q "name='com.larryspi.videoosc.player'" badging.txt
+            grep -q "versionName='$VERSION_NAME'" badging.txt
+            grep -q "label='OSC Player'" badging.txt
+            if grep -q "CAMERA\|RECORD_AUDIO" badging.txt; then echo "::error::L'APK del Player demana càmera o micròfon"; exit 1; fi
+          fi
+
+      - name: Guardar l'APK (Actions)
+        uses: actions/upload-artifact@v4
+        with:
+          name: LarrysPiVideoOSC-Player-apk
+          path: LarrysPiVideoOSC-Player.apk
+
+      # Només es publica des de main: una prova en una altra branca no ha d'arribar als mòbils com a actualització
+      - name: Publicar a Releases
+        if: github.event_name != 'pull_request' && (github.ref_name == 'main' || github.ref_name == 'master')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION_CODE: ${{ github.run_number }}
+        run: |
+          gh release view apk-player >/dev/null 2>&1 || gh release create apk-player --latest=false --title "App Android Player (APK)" --notes "Instal·la LarrysPiVideoOSC-Player.apk al mòbil o la tauleta Android per revisar, anotar, corregir i exportar les preses gravades amb LarrysPiVideoOSC. No grava. / Instala LarrysPiVideoOSC-Player.apk en el móvil o la tableta Android para revisar, anotar, corregir y exportar las tomas grabadas con LarrysPiVideoOSC. No graba."
+          # Primer l'APK i després l'avís de versió: l'app només avisa d'una versió que ja es pot baixar
+          gh release upload apk-player LarrysPiVideoOSC-Player.apk --clobber
+          VERSION=$(sed -n "s/.*APP_VERSION = '\([^']*\)'.*/\1/p" js/version.js)
+          SHA=$(sha256sum LarrysPiVideoOSC-Player.apk | cut -d' ' -f1)
+          SIZE=$(stat -c%s LarrysPiVideoOSC-Player.apk)
+          printf '{"version":"%s","versionCode":%s,"date":"%s","size":%s,"sha256":"%s","apk":"https://github.com/%s/releases/download/apk-player/LarrysPiVideoOSC-Player.apk"}\n' \
+            "$VERSION" "$VERSION_CODE" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$SIZE" "$SHA" "${{ github.repository }}" > apk-version.json
+          cat apk-version.json
+          gh release upload apk-player apk-version.json --clobber
+          gh release edit apk-player --title "App Android Player (APK) $VERSION"
